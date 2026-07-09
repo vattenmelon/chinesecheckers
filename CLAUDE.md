@@ -1,0 +1,112 @@
+# Chinese Checkers (C64) — developer notes
+
+A complete Chinese Checkers game for the Commodore 64 in 6510 assembly
+(ACME syntax), single source file `main.asm` → `chinesecheckers.prg`
+(~3.2 KB). Fully functional and verified; see README.md for gameplay
+features and controls. Session premise: written in the voice of a
+professional 1980s C64 developer. Branding: "(C) 2026 VATTENMELON".
+
+## Build
+
+```sh
+make                # acme main.asm -> chinesecheckers.prg
+make run            # launch in VICE (x64sc)
+acme -l symbols.txt main.asm            # dump label addresses
+acme -DTESTJOY=1 --outfile testjoy.prg --format cbm main.asm
+                    # test build: joystick port shimmed to ZP $02
+```
+
+Toolchain on this machine: `acme` 0.97 and VICE `x64sc`, both via
+Homebrew.
+
+## Headless testing workflow (VICE)
+
+The whole game was verified without touching a real keyboard:
+
+```sh
+x64sc -default -warp -sounddev dummy -limitcycles 60000000 \
+      -keybuf "3sss s " -exitscreenshot out.png chinesecheckers.prg
+```
+
+- `-keybuf` types PETSCII into the KERNAL buffer, feeding gradually as
+  the program drains it — this is why ALL game controls are plain
+  printable keys (WASD/space/Q/digits): trivially scriptable.
+- `-limitcycles N` auto-exits after N emulated cycles; boot+autostart
+  takes ~10M, budget ~50-70M for a few moves. `-warp` makes it seconds
+  of wall time. Runs open a GUI window briefly; that's fine.
+- `-exitscreenshot f.png` writes a 384×272 PNG at exit. Upscale for
+  legibility: `sips -z 544 768 f.png --out f_big.png`.
+- The cursor blinks every 16 jiffies (~320k cycles). If a screenshot
+  catches blink-off, rerun with limitcycles nudged by ~330000.
+- Emulation is deterministic given the same options, so timing tweaks
+  are reproducible.
+
+### Poking game state / simulating input: `-moncommands`
+
+`-moncommands script.txt` feeds monitor commands; lines are consumed
+sequentially across breakpoint hits. Pattern used for the win test and
+joystick tests:
+
+```
+break 093b          ; TURNSTART entry (get address from acme -l)
+x                   ; run; breaks after menu key + INITGAME
+> 4150 01           ; poke board cells
+del                 ; remove breakpoints (TURNSTART fires every turn!)
+x
+```
+
+- Board cell (r,c) lives at `$4000 + (r+2)*32 + (c+4)`; values
+  $FF=invalid, 0=empty, 1-6=player piece.
+- Joystick can't be simulated via pokes to $DC00 (KERNAL scan rewrites
+  it, and JOYRAW forces the port high first). Instead build with
+  `-DTESTJOY=1`, which reads the "port" from ZP `$02` (active-low, same
+  semantics: $FD=down held, $EF=fire, $FF=released) and poke `$02` at
+  breakpoints. Useful breakpoints: TURNSTART (turn setup done), MOVETO
+  (cursor about to move), ACTION (fire/space accepted).
+- Symbol addresses shift when code is edited — regenerate with
+  `acme -l` before writing moncommands scripts.
+- Keys that `-keybuf` can't type (F1 = PETSCII $85, etc.) can be
+  injected by poking the KERNAL keyboard buffer at a breakpoint:
+  `> 0277 85` (queue, up to 10 bytes) + `> 00c6 01` (count). Queue
+  several keys to script a whole interaction past the poke point.
+
+## Architecture (main.asm)
+
+- **Board**: 17 rows × 25 cols "doubled-width" hex grid inside a
+  $FF-padded 22×32 array at `$4000` (REACH parallel array at `$42C0`,
+  BFS queue at `$4600`). Neighbors are (r,c±2) and (r±1,c±1); jumps are
+  double that. Padding makes all out-of-bounds arithmetic land on $FF
+  cells — no explicit bounds checks anywhere.
+- **Legal moves**: `COMPREACH` = BFS flood fill of the jump graph
+  (source hole temporarily vacated for correct hop physics; source
+  marked $80 so a null move is illegal), then adjacent-step cells added.
+  A destination is legal iff its REACH byte == 1. Legal cells render as
+  white rings when `HINTFLAG` is set (F3 toggles it, display only —
+  validation always uses REACH).
+- **Rendering**: PETSCII $51 (ball) / $57 (ring) + color RAM, default
+  charset, screen at $0400. Full-board redraw on state change; cursor =
+  reverse-bit blink driven by jiffy clock $A2.
+- **Pause/rules**: F1 (GETIN $85) → `HELPSCREEN` shows rules from the
+  table-driven `RULETAB` (row, col, string ptr), waits for any key or
+  fire, then `REDRAWGAME` rebuilds the whole screen from game state
+  (board, REACH highlights, selection, status) via `CHROME` + existing
+  draw routines. Screen chrome lives in `CHROME`; use `REDRAWGAME`
+  after anything that trashes the display.
+- **Input**: KERNAL GETIN for keys; joystick port 2 polled at $DC00
+  when no key pending (IRQs masked + port forced high to avoid keyboard
+  scan bleed). Fire is edge-triggered; directions auto-repeat (12 then
+  4 jiffies); diagonal pushes map to true hex diagonals with
+  nearest-hole fallback.
+- **Corner tables**: `CORNERS` = 6 corners × 10 (r,c) pairs; corner i's
+  target is (i+3) mod 6; `ASSIGN` maps player count 2-6 to corners.
+  Win = all 10 target cells hold the player's value.
+
+## ACME gotchas (hit during development)
+
+- `!scr "text"` must be written in **lowercase** to display as
+  uppercase in the C64 default charset (uppercase source → PETSCII
+  graphics symbols).
+- Macros (`!macro` / `+name`) must be **defined before first use**.
+- Local labels (`.x`) are per-`!zone`; duplicate locals in one zone are
+  errors — every routine gets its own `!zone`.
+- Conditional branches out of range → use `beq +` / `jmp FAR` pairs.

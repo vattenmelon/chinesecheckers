@@ -1,0 +1,71 @@
+# Chinese Checkers — Commodore 64
+
+A complete Chinese Checkers game for the Commodore 64, written in 6510
+assembly. 2–6 players, hotseat, full rules enforcement.
+
+![Chinese Checkers]
+
+## Features
+
+- Graphical top-down view of the classic star board (121 holes), drawn
+  with PETSCII ball/circle characters and per-cell color RAM
+- 2 to 6 players with standard corner assignments (opposite pairs for 2
+  and 4 players, alternating corners for 3, all six for 6)
+- Full Chinese Checkers rules:
+  - Move one step to an adjacent empty hole, **or**
+  - Make a chain of jumps over single adjacent pieces (any color),
+    stopping at any point — steps and jumps cannot be mixed
+  - No captures; first player to fill the opposite corner wins
+- Illegal moves are refused with a SID beep and an `ILLEGAL MOVE!`
+  message
+- Legal destinations for the selected piece are highlighted in white
+  (computed with a breadth-first flood fill of the jump graph);
+  `F3` toggles these hints on/off for purist play — moves are still
+  validated either way
+- Blinking cursor, per-player status line, move/select blips, victory
+  jingle
+- `F1` pauses the game on a full rules screen; any key (or fire)
+  resumes exactly where you left off, selection included
+
+## Controls
+
+| Input          | Action                       |
+|----------------|------------------------------|
+| Joystick port 2 / `W A S D` / cursor keys | Move the cursor |
+| Fire / `SPACE` | Select piece / confirm move  |
+| `Q`            | Cancel selection             |
+| `F1`           | Pause and show the rules     |
+| `F3`           | Toggle legal-move hints      |
+| `2`–`6`        | Choose player count (menu)   |
+
+Joystick directions auto-repeat while held, and diagonal pushes move
+diagonally across the board (the natural directions on a hex grid).
+Fire also starts a new game from the victory screen.
+
+## Building
+
+Requires [ACME](https://sourceforge.net/projects/acme-crossass/) 0.97+:
+
+```sh
+make            # produces chinesecheckers.prg
+make run        # build and launch in VICE (x64sc)
+```
+
+Load on real hardware or any emulator: `LOAD "*",8,1` then `RUN`.
+
+## Technical notes
+
+- Board stored as a 17×25 "doubled-width" hex grid inside a `$FF`-padded
+  22×32 byte array at `$4000`, so neighbor/jump arithmetic needs no
+  explicit bounds checks
+- Legal-move computation: BFS over the jump graph (queue in `$4600`),
+  with the source hole vacated during the search for correct hop
+  physics; single steps are added afterwards
+- Pure KERNAL I/O (`GETIN`), default uppercase/graphics charset, no
+  interrupts stolen — the whole game is a ~3 KB PRG
+- Joystick port 2 is read at `$DC00` with all column selects released
+  (IRQs briefly masked) so the KERNAL keyboard scan can never bleed
+  phantom input into the port; fire is edge-triggered, directions
+  auto-repeat via the jiffy clock
+- `acme -DTESTJOY=1` builds a test variant with the joystick port
+  shimmed to zero page `$02`, used for automated input testing in VICE

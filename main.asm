@@ -1,0 +1,1510 @@
+;----------------------------------------------------------------------
+; CHINESE CHECKERS  --  Commodore 64
+; (c) 2026 VATTENMELON
+;
+; 2-6 players, hotseat. Full rules: step to an adjacent hole or make
+; chains of jumps over single pieces. Illegal moves are refused with
+; a beep. First player to fill the opposite corner wins.
+;
+; Controls: W/A/S/D or cursor keys = move cursor
+;           SPACE                  = select piece / make move
+;           Q                      = cancel selection
+;
+; Assemble with: acme main.asm   (ACME 0.97+)
+;----------------------------------------------------------------------
+
+!to "chinesecheckers.prg", cbm
+!cpu 6510
+
+;--- hardware / kernal ---------------------------------------------------
+SCREEN   = $0400
+COLRAM   = $D800
+GETIN    = $FFE4
+JIFFY    = $00A2            ; kernal jiffy clock (low byte)
+
+;--- characters (screen codes, uppercase/gfx set) ------------------------
+CH_BALL  = $51              ; filled circle  (peg)
+CH_RING  = $57              ; open circle    (empty hole)
+CH_SPC   = $20
+
+;--- colors --------------------------------------------------------------
+COL_HOLE  = $0B             ; dark grey empty hole
+COL_REACH = $01             ; white = legal destination
+COL_TEXT  = $01
+COL_TITLE = $07
+COL_HELP  = $0F
+COL_BAD   = $0A
+
+;--- screen layout -------------------------------------------------------
+BOARDTOP  = 3               ; screen row of board row 0
+BOARDLEFT = 7               ; screen col of board col 0
+STATUSROW = 21
+MSGROW    = 22
+
+;--- zero page -----------------------------------------------------------
+PTR   = $FB                 ; board/reach cell pointer
+PTR2  = $FD                 ; screen pointer
+STRP  = $22                 ; string pointer
+
+;--- big arrays (beyond program image, cleared at runtime) ---------------
+; board is 22 rows x 32 cols, padded with $FF on all sides.
+; logical hole (r,c), r=0..16, c=0..24 lives at BOARD + (r+2)*32 + (c+4)
+; cell values: $FF=off board, $00=empty, $01-$06=player piece
+BOARD = $4000               ; 704 bytes (+slop)
+REACH = $42C0               ; 704 bytes (+slop), parallel to BOARD
+QR    = $4600               ; BFS queue rows
+QC    = $4680               ; BFS queue cols
+
+;==========================================================================
+; macros
+;==========================================================================
+!macro PUTS .str, .row, .col {
+        lda #<.str
+        sta STRP
+        lda #>.str
+        sta STRP+1
+        lda #.row
+        sta TMPROW
+        lda #.col
+        sta TMPCOL
+        jsr PUTS
+}
+
+!macro MSG .str, .col, .color {
+        lda #<.str
+        sta STRP
+        lda #>.str
+        sta STRP+1
+        lda #.col
+        sta TMPCOL
+        lda #.color
+        jsr MSGSHOW
+}
+
+;--------------------------------------------------------------------------
+; BASIC stub: 10 SYS 2064
+;--------------------------------------------------------------------------
+* = $0801
+!byte $0B,$08,$0A,$00,$9E
+!text "2064"
+!byte $00,$00,$00
+
+* = $0810
+
+;==========================================================================
+; MAIN - title / menu
+;==========================================================================
+!zone main
+MAIN:
+        ldx #$FF
+        txs
+!ifdef TESTJOY {
+        lda #$FF
+        sta $02             ; fake joystick port idles released
+}
+        jsr SIDINIT
+        lda #$01
+        sta HINTFLAG        ; move hints start enabled
+        lda #$80
+        sta $0291           ; lock shift+c= (stay in uppercase/gfx)
+        lda #$00
+        sta $D020
+        sta $D021
+        jsr CLS
+
+        +PUTS STR_TITLE, 3, 12
+        lda #3
+        sta TMPROW
+        lda #COL_TITLE
+        jsr COLROW
+        +PUTS STR_CRED,  5, 10
+        lda #5
+        sta TMPROW
+        lda #COL_HELP
+        jsr COLROW
+        +PUTS STR_ASK,   9,  8
+        +PUTS STR_HLP1, 13,  8
+        +PUTS STR_HLP2, 15,  8
+        +PUTS STR_HLP3, 17,  8
+        +PUTS STR_GOAL, 20,  5
+        lda #20
+        sta TMPROW
+        lda #COL_TITLE
+        jsr COLROW
+        +PUTS STR_MF1,  22,  4
+        lda #22
+        sta TMPROW
+        lda #COL_HELP
+        jsr COLROW
+
+.menuk: jsr GETIN
+        cmp #'2'
+        bcc .menuk
+        cmp #'7'
+        bcs .menuk
+        sec
+        sbc #'0'
+        sta NPLAYERS
+        jsr BLIPSEL
+
+        jsr INITGAME
+        jsr CHROME
+        lda #0
+        sta CURPLAYER
+        jmp TURNSTART
+
+;==========================================================================
+; TURNSTART - set up the current player's turn
+;==========================================================================
+!zone turnstart
+TURNSTART:
+        lda CURPLAYER
+        clc
+        adc #1
+        sta PVAL
+        lda #0
+        sta SELFLAG
+        jsr CLRREACH
+        jsr STATUS
+        +MSG STR_SELECT, 13, COL_TEXT
+        jsr FINDCURSOR
+        jsr DRAWBOARD
+        lda #$10
+        sta BLINKPH
+        jsr CURSORDRAW
+        ; fall through
+
+;==========================================================================
+; KEYLOOP - main input loop
+;==========================================================================
+!zone keyloop
+KEYLOOP:
+        jsr BLINKTICK
+        jsr GETIN
+        bne .key
+        jmp JOYPOLL
+.key:   ; normalize lowercase petscii -> uppercase
+        cmp #$61
+        bcc +
+        cmp #$7B
+        bcs +
+        and #$DF
++       cmp #$C1
+        bcc +
+        cmp #$DB
+        bcs +
+        and #$7F
++       ldx #11
+.find:  cmp KEYTAB,x
+        beq .go
+        dex
+        bpl .find
+        jmp KEYLOOP
+.go:    lda KEYHI,x
+        pha
+        lda KEYLO,x
+        pha
+        rts                 ; dispatch
+
+KEYTAB: !byte $57,$91,$53,$11,$41,$9D,$44,$1D,$20,$51,$85,$86
+;             W   up  S   dn  A   lt  D   rt  spc Q   F1  F3
+KEYLO:  !byte <(DOUP-1),<(DOUP-1),<(DODOWN-1),<(DODOWN-1)
+        !byte <(DOLEFT-1),<(DOLEFT-1),<(DORIGHT-1),<(DORIGHT-1)
+        !byte <(ACTION-1),<(CANCEL-1),<(HELPSCREEN-1),<(TOGGLEHINT-1)
+KEYHI:  !byte >(DOUP-1),>(DOUP-1),>(DODOWN-1),>(DODOWN-1)
+        !byte >(DOLEFT-1),>(DOLEFT-1),>(DORIGHT-1),>(DORIGHT-1)
+        !byte >(ACTION-1),>(CANCEL-1),>(HELPSCREEN-1),>(TOGGLEHINT-1)
+
+;==========================================================================
+; joystick port 2
+;==========================================================================
+; JOYRAW: A = active-high joystick bits (1=up 2=down 4=left 8=right 16=fire)
+!zone joyraw
+JOYRAW:
+!ifdef TESTJOY {
+        lda $02             ; test shim: fake port in zero page
+} else {
+        sei                 ; keep the kernal key scan off the port
+        lda #$FF
+        sta $DC00           ; release all column selects
+        lda $DC00
+        cli
+}
+        and #$1F
+        eor #$1F
+        rts
+
+; JOYPOLL: called from KEYLOOP when no key is pending.
+; fire is edge triggered; directions fire at once, then auto-repeat
+; (12 jiffies before the first repeat, 4 between later ones).
+!zone joypoll
+JOYPOLL:
+        jsr JOYRAW
+        sta JCUR
+        bne .active
+        sta JOYPREV         ; released - rearm edges
+        jmp KEYLOOP
+.active:
+        lda JOYPREV
+        eor #$FF
+        and JCUR
+        sta JNEW            ; newly pressed bits
+        lda JCUR
+        sta JOYPREV
+        lda JNEW
+        and #$10
+        beq .dirs
+        jmp ACTION          ; fire = select / move
+.dirs:  lda JNEW
+        and #$0F
+        bne .fresh
+        ; direction held - is a repeat due?
+        lda JCUR
+        and #$0F
+        bne +
+        jmp KEYLOOP         ; only fire held
++       lda JIFFY
+        sec
+        sbc JTIME
+        cmp JDLY
+        bcs +
+        jmp KEYLOOP
++       lda #4
+        sta JDLY
+        lda JCUR
+        jmp .disp
+.fresh: lda #12
+        sta JDLY
+        lda JNEW
+.disp:  and #$0F
+        sta JBITS
+        lda JIFFY
+        sta JTIME
+        lda JBITS
+        lsr                 ; up?
+        bcc +
+        jmp JOYUP
++       lsr                 ; down?
+        bcc +
+        jmp JOYDOWN
++       lsr                 ; left?
+        bcc +
+        jmp DOLEFT
++       lsr                 ; right?
+        bcc +
+        jmp DORIGHT
++       jmp KEYLOOP
+
+; JOYUP/JOYDOWN: honour the horizontal component of a diagonal push
+; (up-left goes to (r-1,c-1) when it exists), else nearest hole scan
+!zone joyup
+JOYUP:
+        lda CURSR
+        bne +
+        jmp KEYLOOP
++       sec
+        sbc #1
+        sta TMPR
+        lda JBITS
+        and #$04            ; pushed up-left?
+        beq .tryright
+        lda CURSC
+        sec
+        sbc #1
+        bcc .scan
+        sta TMPC
+        jsr GETCELL
+        cmp #$FF
+        beq .scan
+        jmp MOVETO
+.tryright:
+        lda JBITS
+        and #$08            ; pushed up-right?
+        beq .scan
+        lda CURSC
+        clc
+        adc #1
+        cmp #25
+        bcs .scan
+        sta TMPC
+        jsr GETCELL
+        cmp #$FF
+        beq .scan
+        jmp MOVETO
+.scan:  jsr VSCAN
+        bcc +
+        jmp KEYLOOP
++       jmp MOVETO
+
+!zone joydown
+JOYDOWN:
+        lda CURSR
+        cmp #16
+        bne +
+        jmp KEYLOOP
++       clc
+        adc #1
+        sta TMPR
+        lda JBITS
+        and #$04            ; pushed down-left?
+        beq .tryright
+        lda CURSC
+        sec
+        sbc #1
+        bcc .scan
+        sta TMPC
+        jsr GETCELL
+        cmp #$FF
+        beq .scan
+        jmp MOVETO
+.tryright:
+        lda JBITS
+        and #$08            ; pushed down-right?
+        beq .scan
+        lda CURSC
+        clc
+        adc #1
+        cmp #25
+        bcs .scan
+        sta TMPC
+        jsr GETCELL
+        cmp #$FF
+        beq .scan
+        jmp MOVETO
+.scan:  jsr VSCAN
+        bcc +
+        jmp KEYLOOP
++       jmp MOVETO
+
+;==========================================================================
+; cursor movement
+;==========================================================================
+!zone cursmove
+DOLEFT:
+        lda CURSC
+        sec
+        sbc #2
+        bcc .fail
+        sta TMPC
+        lda CURSR
+        sta TMPR
+        jsr GETCELL
+        cmp #$FF
+        beq .fail
+        jmp MOVETO
+.fail:  jmp KEYLOOP
+
+!zone cursmove2
+DORIGHT:
+        lda CURSC
+        clc
+        adc #2
+        cmp #25
+        bcs .fail
+        sta TMPC
+        lda CURSR
+        sta TMPR
+        jsr GETCELL
+        cmp #$FF
+        beq .fail
+        jmp MOVETO
+.fail:  jmp KEYLOOP
+
+!zone cursmove3
+DOUP:
+        lda CURSR
+        beq .fail
+        sec
+        sbc #1
+        sta TMPR
+        jsr VSCAN
+        bcs .fail
+        jmp MOVETO
+.fail:  jmp KEYLOOP
+
+!zone cursmove4
+DODOWN:
+        lda CURSR
+        cmp #16
+        beq .fail
+        clc
+        adc #1
+        sta TMPR
+        jsr VSCAN
+        bcs .fail
+        jmp MOVETO
+.fail:  jmp KEYLOOP
+
+; VSCAN: TMPR = target row. find nearest hole to CURSC.
+; out: carry clear + TMPC set on success, carry set on failure
+!zone vscan
+VSCAN:
+        lda #1
+        sta DELTA
+.scan:  lda CURSC
+        sec
+        sbc DELTA
+        bcc .noleft
+        sta TMPC
+        jsr GETCELL
+        cmp #$FF
+        bne .hit
+.noleft:
+        lda CURSC
+        clc
+        adc DELTA
+        cmp #25
+        bcs .noright
+        sta TMPC
+        jsr GETCELL
+        cmp #$FF
+        bne .hit
+.noright:
+        inc DELTA
+        inc DELTA
+        lda DELTA
+        cmp #27
+        bcc .scan
+        sec
+        rts
+.hit:   clc
+        rts
+
+; MOVETO: TMPR/TMPC = new cursor cell (validated)
+!zone moveto
+MOVETO:
+        lda TMPR
+        pha
+        lda TMPC
+        pha
+        lda CURSR
+        sta TMPR
+        lda CURSC
+        sta TMPC
+        jsr DRAWCELL        ; restore old cell
+        pla
+        sta CURSC
+        sta TMPC
+        pla
+        sta CURSR
+        sta TMPR
+        lda #$10
+        sta BLINKPH
+        jsr CURSORDRAW
+        jmp KEYLOOP
+
+;==========================================================================
+; ACTION - space pressed
+;==========================================================================
+!zone action
+ACTION:
+        lda SELFLAG
+        bne .havesel
+        ; --- selecting a piece ---
+        lda CURSR
+        sta TMPR
+        lda CURSC
+        sta TMPC
+        jsr GETCELL
+        cmp PVAL
+        beq +
+        jmp .illegal        ; empty / enemy piece -> beep
++       lda CURSR
+        sta SELR
+        lda CURSC
+        sta SELC
+        lda #1
+        sta SELFLAG
+        jsr COMPREACH
+        jsr DRAWBOARD
+        lda #$10
+        sta BLINKPH
+        jsr CURSORDRAW
+        +MSG STR_DEST, 9, COL_TEXT
+        jsr BLIPSEL
+        jmp KEYLOOP
+
+.havesel:
+        ; space on the selected piece = deselect
+        lda CURSR
+        cmp SELR
+        bne +
+        lda CURSC
+        cmp SELC
+        bne +
+        jmp CANCEL
++       ; --- attempting a move ---
+        lda CURSR
+        sta TMPR
+        lda CURSC
+        sta TMPC
+        jsr GETREACH
+        cmp #1
+        bne .illegal
+        jsr DOMOVE
+        lda #0
+        sta SELFLAG
+        jsr CLRREACH
+        jsr DRAWBOARD
+        jsr BLIPMOVE
+        jsr CHECKWIN
+        bcs .winner
+        ldx CURPLAYER
+        inx
+        cpx NPLAYERS
+        bcc +
+        ldx #0
++       stx CURPLAYER
+        jmp TURNSTART
+
+.illegal:
+        +MSG STR_ILLEGAL, 13, COL_BAD
+        jsr BEEPBAD
+        jmp KEYLOOP
+
+.winner:
+        jmp WINNER
+
+;==========================================================================
+; TOGGLEHINT - f3: show/hide the white legal-move markers
+; (display only - moves are validated against REACH either way)
+;==========================================================================
+!zone togglehint
+TOGGLEHINT:
+        lda HINTFLAG
+        eor #$01
+        sta HINTFLAG
+        jsr DRAWBOARD
+        lda #$10
+        sta BLINKPH
+        jsr CURSORDRAW
+        lda HINTFLAG
+        beq .off
+        +MSG STR_HINTON, 12, COL_TEXT
+        jmp .blip
+.off:   +MSG STR_HINTOFF, 12, COL_TEXT
+.blip:  jsr BLIPSEL
+        jmp KEYLOOP
+
+;==========================================================================
+; CANCEL - deselect current piece
+;==========================================================================
+!zone cancel
+CANCEL:
+        lda SELFLAG
+        bne +
+        jmp KEYLOOP
++       lda #0
+        sta SELFLAG
+        jsr CLRREACH
+        jsr DRAWBOARD
+        lda #$10
+        sta BLINKPH
+        jsr CURSORDRAW
+        +MSG STR_SELECT, 13, COL_TEXT
+        jmp KEYLOOP
+
+;==========================================================================
+; WINNER - celebrate, wait for space, back to menu
+;==========================================================================
+!zone winner
+WINNER:
+        +MSG STR_WIN, 5, COL_TITLE
+        ; poke the winner's number into the message
+        ldx #MSGROW
+        lda SCRLO,x
+        sta PTR2
+        lda SCRHI,x
+        sta PTR2+1
+        ldy #12
+        lda CURPLAYER
+        clc
+        adc #$31            ; screen code '1'
+        sta (PTR2),y
+        jsr JINGLE
+.rel:   jsr JOYRAW          ; wait for fire released first
+        and #$10
+        bne .rel
+.wait:  jsr GETIN
+        cmp #' '
+        beq .done
+        jsr JOYRAW
+        and #$10
+        beq .wait
+.done:  jmp MAIN
+
+;==========================================================================
+; CHROME - clear screen and draw the static game screen furniture
+;==========================================================================
+!zone chrome
+CHROME:
+        jsr CLS
+        +PUTS STR_TITLE, 0, 12
+        lda #0
+        sta TMPROW
+        lda #COL_TITLE
+        jsr COLROW
+        +PUTS STR_F1, 23, 11
+        lda #23
+        sta TMPROW
+        lda #COL_HELP
+        jmp COLROW
+
+;==========================================================================
+; REDRAWGAME - rebuild the whole game screen from game state
+; (used when returning from the rules screen; keeps any live selection)
+;==========================================================================
+!zone redrawgame
+REDRAWGAME:
+        jsr CHROME
+        jsr STATUS
+        jsr DRAWBOARD
+        lda SELFLAG
+        beq .nosel
+        +MSG STR_DEST, 9, COL_TEXT
+        jmp .cur
+.nosel: +MSG STR_SELECT, 13, COL_TEXT
+.cur:   lda #$10
+        sta BLINKPH
+        jmp CURSORDRAW
+
+;==========================================================================
+; HELPSCREEN - F1: pause the game and show the rules
+;==========================================================================
+!zone helpscreen
+HELPSCREEN:
+        jsr CLS
+        ldx #0
+.lp:    lda RULETAB,x       ; row ($FF = end of table)
+        cmp #$FF
+        beq .paint
+        sta TMPROW
+        lda RULETAB+1,x
+        sta TMPCOL
+        lda RULETAB+2,x
+        sta STRP
+        lda RULETAB+3,x
+        sta STRP+1
+        stx T1
+        jsr PUTS
+        ldx T1
+        inx
+        inx
+        inx
+        inx
+        bne .lp
+.paint: lda #1
+        sta TMPROW
+        lda #COL_TITLE
+        jsr COLROW
+        lda #23
+        sta TMPROW
+        lda #COL_TITLE
+        jsr COLROW
+.key:   jsr GETIN           ; game is paused here
+        bne .rel
+        jsr JOYRAW
+        and #$10
+        beq .key
+.rel:   jsr JOYRAW          ; let go of fire before resuming
+        and #$10
+        bne .rel
+        jsr REDRAWGAME
+        jmp KEYLOOP
+
+; rules screen layout: row, col, string pointer
+RULETAB:
+!byte  1,  8, <STR_R01, >STR_R01
+!byte  3,  2, <STR_R02, >STR_R02
+!byte  5,  1, <STR_R03, >STR_R03
+!byte  6,  1, <STR_R04, >STR_R04
+!byte  8,  1, <STR_R05, >STR_R05
+!byte 10,  2, <STR_R06, >STR_R06
+!byte 12,  2, <STR_R07, >STR_R07
+!byte 13,  4, <STR_R08, >STR_R08
+!byte 14,  4, <STR_R09, >STR_R09
+!byte 15,  4, <STR_R10, >STR_R10
+!byte 17,  1, <STR_R11, >STR_R11
+!byte 18,  1, <STR_R12, >STR_R12
+!byte 20,  1, <STR_R13, >STR_R13
+!byte 21,  1, <STR_R15, >STR_R15
+!byte 23,  8, <STR_R14, >STR_R14
+!byte $FF
+
+;==========================================================================
+; board access
+;==========================================================================
+; GETCELL: in TMPR,TMPC (logical, may be off-board) -> A=cell, PTR+Y set
+!zone getcell
+GETCELL:
+        ldx TMPR
+        inx
+        inx
+        lda BROWLO,x
+        sta PTR
+        lda BROWHI,x
+        sta PTR+1
+        lda TMPC
+        clc
+        adc #4
+        tay
+        lda (PTR),y
+        rts
+
+; GETREACH: same but for the reach array
+!zone getreach
+GETREACH:
+        ldx TMPR
+        inx
+        inx
+        lda RROWLO,x
+        sta PTR
+        lda RROWHI,x
+        sta PTR+1
+        lda TMPC
+        clc
+        adc #4
+        tay
+        lda (PTR),y
+        rts
+
+; CLRREACH: wipe the reach array
+!zone clrreach
+CLRREACH:
+        lda #0
+        tax
+.l:     sta REACH,x
+        sta REACH+256,x
+        sta REACH+512,x
+        inx
+        bne .l
+        rts
+
+;==========================================================================
+; COMPREACH - compute all legal destinations for piece at SELR/SELC
+; reach[] = 1 for legal destination, $80 = source (visited, not legal)
+; A move is one step to an adjacent empty hole OR a chain of jumps.
+; The source hole is vacated during the search (correct hop physics).
+;==========================================================================
+!zone compreach
+COMPREACH:
+        jsr CLRREACH
+        ; lift the piece off the board
+        lda SELR
+        sta TMPR
+        lda SELC
+        sta TMPC
+        jsr GETCELL
+        lda #0
+        sta (PTR),y
+        ; mark source as visited
+        jsr GETREACH
+        lda #$80
+        sta (PTR),y
+        ; seed BFS queue
+        lda #0
+        sta QHEAD
+        lda SELR
+        sta QR
+        lda SELC
+        sta QC
+        lda #1
+        sta QTAIL
+.bfs:   lda QHEAD
+        cmp QTAIL
+        beq .steps
+        tax
+        lda QR,x
+        sta CR
+        lda QC,x
+        sta CC
+        inc QHEAD
+        ldx #0
+.dirs:  stx DIRI
+        ; mid cell = cur + dir
+        lda CR
+        clc
+        adc DIRR,x
+        sta TMPR
+        lda CC
+        clc
+        adc DIRC,x
+        sta TMPC
+        jsr GETCELL
+        beq .next           ; empty - nothing to jump over
+        cmp #$FF
+        beq .next           ; off board
+        ; land cell = mid + dir
+        ldx DIRI
+        lda TMPR
+        clc
+        adc DIRR,x
+        sta TMPR
+        lda TMPC
+        clc
+        adc DIRC,x
+        sta TMPC
+        jsr GETCELL
+        bne .next           ; must be an empty hole
+        jsr GETREACH
+        bne .next           ; already visited
+        lda #1
+        sta (PTR),y
+        ldx QTAIL
+        lda TMPR
+        sta QR,x
+        lda TMPC
+        sta QC,x
+        inc QTAIL
+.next:  ldx DIRI
+        inx
+        cpx #6
+        bcc .dirs
+        jmp .bfs
+.steps: ; single-step moves to adjacent empty holes
+        ldx #0
+.sd:    stx DIRI
+        lda SELR
+        clc
+        adc DIRR,x
+        sta TMPR
+        lda SELC
+        clc
+        adc DIRC,x
+        sta TMPC
+        jsr GETCELL
+        bne .sn
+        jsr GETREACH
+        lda #1
+        sta (PTR),y
+.sn:    ldx DIRI
+        inx
+        cpx #6
+        bcc .sd
+        ; put the piece back
+        lda SELR
+        sta TMPR
+        lda SELC
+        sta TMPC
+        jsr GETCELL
+        lda PVAL
+        sta (PTR),y
+        rts
+
+DIRR:   !byte $00,$00,$FF,$FF,$01,$01
+DIRC:   !byte $FE,$02,$FF,$01,$FF,$01
+
+;==========================================================================
+; DOMOVE - move piece from SELR/SELC to CURSR/CURSC
+;==========================================================================
+!zone domove
+DOMOVE:
+        lda SELR
+        sta TMPR
+        lda SELC
+        sta TMPC
+        jsr GETCELL
+        lda #0
+        sta (PTR),y
+        lda CURSR
+        sta TMPR
+        lda CURSC
+        sta TMPC
+        jsr GETCELL
+        lda PVAL
+        sta (PTR),y
+        rts
+
+;==========================================================================
+; CHECKWIN - carry set if current player fills their target corner
+;==========================================================================
+!zone checkwin
+CHECKWIN:
+        ldx CURPLAYER
+        lda TARGETC,x
+        asl
+        asl
+        sta T1              ; *4
+        asl
+        asl                 ; *16
+        clc
+        adc T1
+        tax                 ; corner * 20
+        lda #10
+        sta CNT2
+.lp:    lda CORNERS,x
+        sta TMPR
+        lda CORNERS+1,x
+        sta TMPC
+        stx T1
+        jsr GETCELL
+        cmp PVAL
+        bne .no
+        ldx T1
+        inx
+        inx
+        dec CNT2
+        bne .lp
+        sec
+        rts
+.no:    clc
+        rts
+
+;==========================================================================
+; INITGAME - build the board and place the pieces
+;==========================================================================
+!zone initgame
+INITGAME:
+        ; fill board (and a bit beyond) with $FF
+        lda #$FF
+        ldx #0
+.f1:    sta BOARD,x
+        sta BOARD+256,x
+        sta BOARD+448,x
+        inx
+        bne .f1
+        jsr CLRREACH
+        ; punch out the star of holes
+        lda #0
+        sta TMPR
+.row:   ldx TMPR
+        lda ROWSTART,x
+        sta TMPC
+        lda ROWLEN,x
+        sta CNT
+.col:   jsr GETCELL
+        lda #0
+        sta (PTR),y
+        inc TMPC
+        inc TMPC
+        dec CNT
+        bne .col
+        inc TMPR
+        lda TMPR
+        cmp #17
+        bcc .row
+        ; assign corners and place pieces
+        lda NPLAYERS
+        sec
+        sbc #2
+        asl                 ; *2
+        sta T1
+        asl                 ; *4
+        clc
+        adc T1              ; *6
+        sta ASNBASE
+        lda #0
+        sta PLIDX
+.pl:    lda ASNBASE
+        clc
+        adc PLIDX
+        tax
+        lda ASSIGN,x        ; home corner
+        ldx PLIDX
+        sta HOMEC,x
+        clc
+        adc #3
+        cmp #6
+        bcc +
+        sbc #6
++       sta TARGETC,x
+        lda HOMEC,x
+        asl
+        asl
+        sta T1
+        asl
+        asl
+        clc
+        adc T1              ; corner*20
+        sta CIDX
+        lda #10
+        sta CNT2
+.pp:    ldx CIDX
+        lda CORNERS,x
+        sta TMPR
+        lda CORNERS+1,x
+        sta TMPC
+        jsr GETCELL
+        lda PLIDX
+        clc
+        adc #1
+        sta (PTR),y
+        inc CIDX
+        inc CIDX
+        dec CNT2
+        bne .pp
+        inc PLIDX
+        lda PLIDX
+        cmp NPLAYERS
+        bcc .pl
+        rts
+
+;==========================================================================
+; FINDCURSOR - park the cursor on the current player's first piece
+;==========================================================================
+!zone findcursor
+FINDCURSOR:
+        lda #0
+        sta TMPR
+.row:   ldx TMPR
+        lda ROWSTART,x
+        sta TMPC
+        lda ROWLEN,x
+        sta CNT
+.col:   jsr GETCELL
+        cmp PVAL
+        beq .found
+        inc TMPC
+        inc TMPC
+        dec CNT
+        bne .col
+        inc TMPR
+        lda TMPR
+        cmp #17
+        bcc .row
+        lda #8
+        sta CURSR
+        lda #12
+        sta CURSC
+        rts
+.found: lda TMPR
+        sta CURSR
+        lda TMPC
+        sta CURSC
+        rts
+
+;==========================================================================
+; drawing
+;==========================================================================
+; DRAWCELL: draw hole TMPR/TMPC. leaves PTR2=screen row base, Y=screen col
+!zone drawcell
+DRAWCELL:
+        jsr GETCELL
+        cmp #0
+        bne .piece
+        ; empty hole - legal destination?
+        jsr GETREACH
+        cmp #1
+        bne .plain
+        lda HINTFLAG        ; hints may be toggled off with f3
+        bne .rdest
+.plain: lda #COL_HOLE
+        sta COLV
+        lda #CH_RING
+        sta CHARV
+        jmp .plot
+.rdest: lda #COL_REACH
+        sta COLV
+        lda #CH_RING
+        sta CHARV
+        jmp .plot
+.piece: tax
+        lda PCOLORS-1,x
+        sta COLV
+        lda #CH_BALL
+        sta CHARV
+.plot:  ; reverse the selected piece
+        lda SELFLAG
+        beq .nosel
+        lda TMPR
+        cmp SELR
+        bne .nosel
+        lda TMPC
+        cmp SELC
+        bne .nosel
+        lda CHARV
+        ora #$80
+        sta CHARV
+.nosel: lda TMPR
+        clc
+        adc #BOARDTOP
+        tax
+        lda SCRLO,x
+        sta PTR2
+        lda SCRHI,x
+        sta PTR2+1
+        lda TMPC
+        clc
+        adc #BOARDLEFT
+        tay
+        lda CHARV
+        sta (PTR2),y
+        lda PTR2+1
+        pha
+        clc
+        adc #$D4            ; screen -> color ram
+        sta PTR2+1
+        lda COLV
+        sta (PTR2),y
+        pla
+        sta PTR2+1
+        rts
+
+; DRAWBOARD: redraw every hole
+!zone drawboard
+DRAWBOARD:
+        lda #0
+        sta TMPR
+.row:   ldx TMPR
+        lda ROWSTART,x
+        sta TMPC
+        lda ROWLEN,x
+        sta CNT
+.col:   jsr DRAWCELL
+        inc TMPC
+        inc TMPC
+        dec CNT
+        bne .col
+        inc TMPR
+        lda TMPR
+        cmp #17
+        bcc .row
+        rts
+
+; CURSORDRAW: draw the cursor cell, reversed when blink phase is on
+!zone cursordraw
+CURSORDRAW:
+        lda CURSR
+        sta TMPR
+        lda CURSC
+        sta TMPC
+        jsr DRAWCELL
+        lda BLINKPH
+        beq +
+        lda (PTR2),y
+        eor #$80
+        sta (PTR2),y
++       rts
+
+; BLINKTICK: flip the cursor with the jiffy clock
+!zone blinktick
+BLINKTICK:
+        lda JIFFY
+        and #$10
+        cmp BLINKPH
+        beq +
+        sta BLINKPH
+        jsr CURSORDRAW
++       rts
+
+;==========================================================================
+; STATUS - "PLAYER n" plus a ball in the player's color
+;==========================================================================
+!zone status
+STATUS:
+        lda #STATUSROW
+        sta TMPROW
+        jsr CLEARROW
+        +PUTS STR_PLAYER, STATUSROW, 15
+        ldx #STATUSROW
+        lda SCRLO,x
+        sta PTR2
+        lda SCRHI,x
+        sta PTR2+1
+        ldy #22
+        lda CURPLAYER
+        clc
+        adc #$31            ; screen code '1'
+        sta (PTR2),y
+        ldy #24
+        lda #CH_BALL
+        sta (PTR2),y
+        lda PTR2+1
+        clc
+        adc #$D4
+        sta PTR2+1
+        ldx CURPLAYER
+        lda PCOLORS,x
+        sta (PTR2),y
+        ldy #22
+        lda #COL_TEXT
+        sta (PTR2),y
+        rts
+
+;==========================================================================
+; text helpers
+;==========================================================================
+; PUTS: print 0-terminated screen-code string STRP at TMPROW/TMPCOL
+!zone puts
+PUTS:
+        ldx TMPROW
+        lda SCRLO,x
+        clc
+        adc TMPCOL
+        sta PTR2
+        lda SCRHI,x
+        adc #0
+        sta PTR2+1
+        ldy #0
+.l:     lda (STRP),y
+        beq .d
+        sta (PTR2),y
+        iny
+        bne .l
+.d:     rts
+
+; CLEARROW: blank screen row TMPROW
+!zone clearrow
+CLEARROW:
+        ldx TMPROW
+        lda SCRLO,x
+        sta PTR2
+        lda SCRHI,x
+        sta PTR2+1
+        lda #CH_SPC
+        ldy #39
+.l:     sta (PTR2),y
+        dey
+        bpl .l
+        rts
+
+; COLROW: set color ram of row TMPROW to A
+!zone colrow
+COLROW:
+        pha
+        ldx TMPROW
+        lda SCRLO,x
+        sta PTR2
+        lda SCRHI,x
+        clc
+        adc #$D4
+        sta PTR2+1
+        pla
+        ldy #39
+.l:     sta (PTR2),y
+        dey
+        bpl .l
+        rts
+
+; MSGSHOW: message line. A=color, STRP=string, TMPCOL=column
+!zone msgshow
+MSGSHOW:
+        pha
+        lda #MSGROW
+        sta TMPROW
+        jsr CLEARROW
+        pla
+        jsr COLROW
+        jmp PUTS
+
+; CLS: clear screen, color ram to white
+!zone cls
+CLS:
+        ldx #0
+.l:     lda #CH_SPC
+        sta SCREEN,x
+        sta SCREEN+256,x
+        sta SCREEN+512,x
+        sta SCREEN+768,x
+        lda #COL_TEXT
+        sta COLRAM,x
+        sta COLRAM+256,x
+        sta COLRAM+512,x
+        sta COLRAM+768,x
+        inx
+        bne .l
+        rts
+
+;==========================================================================
+; sound
+;==========================================================================
+!zone sound
+SIDINIT:
+        ldx #$18
+        lda #0
+.l:     sta $D400,x
+        dex
+        bpl .l
+        lda #$00
+        sta $D402           ; pulse width lo
+        lda #$08
+        sta $D403           ; pulse width hi
+        lda #$0F
+        sta $D418           ; volume
+        rts
+
+; DOBEEP: A = freq hi, X = waveform, Y = frames
+DOBEEP:
+        sta $D401
+        lda #0
+        sta $D400
+        lda #$09            ; attack 0, decay 9
+        sta $D405
+        lda #$00            ; sustain 0, release 0
+        sta $D406
+        txa
+        ora #$01
+        sta $D404           ; gate on
+        tya
+        jsr WAITFR
+        txa
+        sta $D404           ; gate off
+        rts
+
+BEEPBAD:
+        lda #$08
+        ldx #$20            ; sawtooth growl
+        ldy #12
+        jmp DOBEEP
+
+BLIPMOVE:
+        lda #$40
+        ldx #$40            ; pulse
+        ldy #3
+        jmp DOBEEP
+
+BLIPSEL:
+        lda #$28
+        ldx #$40
+        ldy #2
+        jmp DOBEEP
+
+JINGLE:
+        ldx #0
+.jl:    stx JIX
+        lda JNOTES,x
+        ldx #$40
+        ldy #8
+        jsr DOBEEP
+        lda #2
+        jsr WAITFR
+        ldx JIX
+        inx
+        cpx #4
+        bcc .jl
+        rts
+
+JNOTES: !byte $21,$2A,$32,$43   ; c e g c
+
+; WAITFR: wait A frames (jiffy clock)
+!zone waitfr
+WAITFR:
+        sta T3
+.w:     lda JIFFY
+.s:     cmp JIFFY
+        beq .s
+        dec T3
+        bne .w
+        rts
+
+;==========================================================================
+; data
+;==========================================================================
+!zone data
+
+; board geometry: holes per row and first column of each row
+ROWLEN:   !byte 1,2,3,4,13,12,11,10,9,10,11,12,13,4,3,2,1
+ROWSTART: !byte 12,11,10,9,0,1,2,3,4,3,2,1,0,9,10,11,12
+
+; player colors: red yellow green cyan purple orange
+PCOLORS:  !byte $02,$07,$05,$03,$04,$08
+
+; corner -> player assignment per player count (rows: 2,3,4,5,6 players)
+ASSIGN:   !byte 0,3,0,0,0,0
+          !byte 0,2,4,0,0,0
+          !byte 0,1,3,4,0,0
+          !byte 0,1,2,3,4,0
+          !byte 0,1,2,3,4,5
+
+; the six corner triangles, 10 (row,col) pairs each
+; 0=top, 1=upper right, 2=lower right, 3=bottom, 4=lower left, 5=upper left
+CORNERS:
+; corner 0 - top
+!byte  0,12, 1,11, 1,13, 2,10, 2,12, 2,14, 3, 9, 3,11, 3,13, 3,15
+; corner 1 - upper right
+!byte  4,18, 4,20, 4,22, 4,24, 5,19, 5,21, 5,23, 6,20, 6,22, 7,21
+; corner 2 - lower right
+!byte 12,18,12,20,12,22,12,24,11,19,11,21,11,23,10,20,10,22, 9,21
+; corner 3 - bottom
+!byte 16,12,15,11,15,13,14,10,14,12,14,14,13, 9,13,11,13,13,13,15
+; corner 4 - lower left
+!byte 12, 0,12, 2,12, 4,12, 6,11, 1,11, 3,11, 5,10, 2,10, 4, 9, 3
+; corner 5 - upper left
+!byte  4, 0, 4, 2, 4, 4, 4, 6, 5, 1, 5, 3, 5, 5, 6, 2, 6, 4, 7, 3
+
+; row base pointers for the padded board / reach arrays (22 rows)
+BROWLO: !for i, 0, 21 { !byte <(BOARD + i*32) }
+BROWHI: !for i, 0, 21 { !byte >(BOARD + i*32) }
+RROWLO: !for i, 0, 21 { !byte <(REACH + i*32) }
+RROWHI: !for i, 0, 21 { !byte >(REACH + i*32) }
+
+; screen row addresses
+SCRLO:  !for i, 0, 24 { !byte <(SCREEN + i*40) }
+SCRHI:  !for i, 0, 24 { !byte >(SCREEN + i*40) }
+
+; strings (screen codes)
+STR_TITLE:  !scr "chinese checkers",0
+STR_CRED:   !scr "(c) 2026 vattenmelon",0
+STR_ASK:    !scr "how many players? (2-6)",0
+STR_HLP1:   !scr "joy2/wasd  : move cursor",0
+STR_HLP2:   !scr "fire/space : select + move",0
+STR_HLP3:   !scr "q          : cancel pick",0
+STR_GOAL:   !scr "first to fill the far corner wins",0
+STR_PLAYER: !scr "player",0
+STR_SELECT: !scr "select a piece",0
+STR_DEST:   !scr "move where? (q=cancel)",0
+STR_ILLEGAL:!scr "illegal move!",0
+STR_WIN:    !scr "player   wins!  space=new game",0
+STR_F1:     !scr "f1:rules  f3:hints",0
+STR_MF1:    !scr "in game: f1 rules, f3 move hints",0
+STR_HINTON: !scr "move hints: on",0
+STR_HINTOFF:!scr "move hints: off",0
+
+; rules screen text
+STR_R01:    !scr "chinese checkers : rules",0
+STR_R02:    !scr "each player has 10 pegs in a corner.",0
+STR_R03:    !scr "goal: move all ten pegs into the",0
+STR_R04:    !scr "opposite corner. first to fill it wins.",0
+STR_R05:    !scr "on your turn move one peg, either:",0
+STR_R06:    !scr "- one step to an adjacent empty hole",0
+STR_R07:    !scr "- or a chain of jumps: each jump",0
+STR_R08:    !scr "crosses one adjacent peg (any color)",0
+STR_R09:    !scr "into the empty hole just beyond,",0
+STR_R10:    !scr "and may keep jumping",0
+STR_R11:    !scr "steps and jumps cannot be mixed,",0
+STR_R12:    !scr "and nothing is ever captured.",0
+STR_R13:    !scr "white rings show your legal moves.",0
+STR_R14:    !scr "press any key to return",0
+STR_R15:    !scr "f3 toggles these hints on and off.",0
+
+;==========================================================================
+; variables
+;==========================================================================
+NPLAYERS:  !byte 0
+CURPLAYER: !byte 0
+PVAL:      !byte 0          ; current player's board value (1-6)
+CURSR:     !byte 0
+CURSC:     !byte 0
+SELR:      !byte 0
+SELC:      !byte 0
+SELFLAG:   !byte 0
+BLINKPH:   !byte 0
+TMPR:      !byte 0
+TMPC:      !byte 0
+TMPROW:    !byte 0
+TMPCOL:    !byte 0
+CNT:       !byte 0
+CNT2:      !byte 0
+CR:        !byte 0
+CC:        !byte 0
+DIRI:      !byte 0
+QHEAD:     !byte 0
+QTAIL:     !byte 0
+T1:        !byte 0
+T3:        !byte 0
+PLIDX:     !byte 0
+ASNBASE:   !byte 0
+CIDX:      !byte 0
+CHARV:     !byte 0
+COLV:      !byte 0
+JIX:       !byte 0
+DELTA:     !byte 0
+JCUR:      !byte 0
+JNEW:      !byte 0
+JOYPREV:   !byte 0
+JBITS:     !byte 0
+JDLY:      !byte 0
+JTIME:     !byte 0
+HINTFLAG:  !byte 1
+HOMEC:     !byte 0,0,0,0,0,0
+TARGETC:   !byte 0,0,0,0,0,0
