@@ -14,6 +14,11 @@ assembly. 2–6 players, hotseat, full rules enforcement.
 - Title music: a two-voice SID arrangement of "Mo Li Hua" (Jasmine
   Flower), the traditional Chinese folk song — pentatonic melody on a
   flute-like triangle wave over a plucked bass ostinato
+- Attract mode: leave the title screen alone for ten seconds and the
+  machine deals itself a game (2, 3, 4 or 6 players, varied per demo)
+  and plays it out — each move shows the chosen piece with its
+  legal-move rings before it lands; any key or joystick input jumps
+  straight to the menu
 - Graphical top-down view of the classic star board (121 holes), drawn
   as an equilateral star: a custom charset renders 7×7-pixel pegs on a
   14×12-pixel hex lattice (holes straddle character cells), with
@@ -52,7 +57,7 @@ assembly. 2–6 players, hotseat, full rules enforcement.
 | `F3`           | Toggle legal-move hints      |
 | `2`–`6`        | Choose player count (menu)   |
 | `0` `1` `3` `6` | Choose move timer: off/10s/30s/60s (menu; `SPACE`/`RETURN` = off) |
-| Any key / fire | Leave the title screen       |
+| Any key / fire | Leave the title screen (or the demo) |
 
 Joystick directions auto-repeat while held, and diagonal pushes move
 diagonally across the board (the natural directions on a hex grid).
@@ -90,5 +95,9 @@ Load on real hardware or any emulator: `LOAD "*",8,1` then `RUN`.
   (IRQs briefly masked) so the KERNAL keyboard scan can never bleed
   phantom input into the port; fire is edge-triggered, directions
   auto-repeat via the jiffy clock
+- The demo AI is a one-instruction-set-sized greedy: every piece's
+  reachable holes are scored by distance gained toward the target
+  corner tip, best gain wins, ties settled by an 8-bit LFSR so no two
+  demos play alike
 - `acme -DTESTJOY=1` builds a test variant with the joystick port
   shimmed to zero page `$02`, used for automated input testing in VICE

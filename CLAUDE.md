@@ -31,6 +31,11 @@ x64sc -default -warp -sounddev dummy -limitcycles 70000000 \
 - The title screen comes first and swallows one key (any key or fire
   dismisses it) — keybuf strings must lead with a throwaway key, hence
   the leading space above.
+- The title auto-starts the attract mode after `DEMOSECS` (10) idle
+  seconds. `-keybuf` feeds keys within the first emulated seconds, so
+  scripted runs never trip it; to test the demo itself, run with NO
+  keybuf. Boot+autostart is ~20M cycles, so the demo begins ~30M in.
+  Any key/joystick input during the demo exits to the menu.
 - The menu asks two questions: player count (`2`-`6`), then move timer
   (`0`/space/return = off, `1`=10s, `3`=30s, `6`=60s) — keybuf strings
   need one key for each (the second space above picks timer off).
@@ -39,7 +44,7 @@ x64sc -default -warp -sounddev dummy -limitcycles 70000000 \
   the program drains it — this is why ALL game controls are plain
   printable keys (WASD/space/Q/digits): trivially scriptable.
 - `-limitcycles N` auto-exits after N emulated cycles; boot+autostart
-  takes ~10M, budget ~50-70M for a few moves. `-warp` makes it seconds
+  takes ~10-20M, budget ~50-70M for a few moves. `-warp` makes it seconds
   of wall time. Runs open a GUI window briefly; that's fine.
 - `-exitscreenshot f.png` writes a 384×272 PNG at exit. Upscale for
   legibility: `sips -z 544 768 f.png --out f_big.png`.
@@ -105,6 +110,21 @@ x
   arms it, `MUSTOP` silences both voices before the menu — the in-game
   beeps reuse voice 1 freely after that. Verify by ear with
   `-sounddev wav` (no `-warp`).
+- **Attract mode**: `DEMO` runs when the title sits idle for `DEMOSECS`
+  seconds (the title wait loop counts whole seconds off the jiffy low
+  byte, drift-free like TIMERTICK; a stick wiggle rearms it). Player
+  count drawn from `DEMONP` (2/3/4/6) via `RND` (8-bit LFSR, taps $1D,
+  jiffy-seeded). Each turn `DEMOAI` scans every own piece, runs
+  COMPREACH, and scores each reachable hole with `DIST` = 2·|Δr|+|Δc|
+  to the target corner tip (`TIPR`/`TIPC`); score kept unsigned via a
+  +100 offset (real range 44-156, `BSCORE`=0 means stuck → pass).
+  Strictly better wins, dead heats flip an LFSR coin, so no two demos
+  match. Moves are staged like a human turn: select + reach rings, a
+  30-frame beat (`DEMOWAIT`), land, 15 frames. `DEMOWAIT` polls GETIN
+  + JOYRAW; any input bails to `MENU` (the menu half of MAIN — DEMO
+  resets the stack pointer since it's jumped into mid-TITLESCREEN). A
+  win or `DEMOTURNS` (200) turns without one jumps back to MAIN. Shot
+  clock forced off, hints forced on for the show.
 - **Board**: 17 rows × 25 cols "doubled-width" hex grid inside a
   $FF-padded 22×32 array at `$4000` (REACH parallel array at `$42C0`,
   BFS queue at `$4600`). Neighbors are (r,c±2) and (r±1,c±1); jumps are

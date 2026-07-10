@@ -51,6 +51,8 @@ STATUSROW = 0               ; "player n" - top right, next to the title
 MSGROW    = 21              ; message zone: MSGW cols at bottom left
 WINROW    = 22
 MSGW      = 16
+DEMOSECS  = 10              ; idle seconds on the title before the demo
+DEMOTURNS = 200             ; the attract game gives up after this many
 
 ;--- zero page -----------------------------------------------------------
 PTR   = $FB                 ; board/reach cell pointer
@@ -127,7 +129,7 @@ MAIN:
         sta $D021
         jsr CLS
         jsr TITLESCREEN
-        jsr CLS
+MENU:   jsr CLS
 
         +PUTS STR_TITLE, 3, 12
         lda #3
@@ -199,7 +201,8 @@ MAIN:
 ; big "CHINESE CHECKERS" logo in the 2x2 custom font (colors cycle
 ; through the six peg colors), the star board fully populated in all
 ; six colors as the centerpiece, credits, and a blinking key prompt.
-; any key or fire drops through to the menu.
+; any key or fire drops through to the menu; DEMOSECS seconds with no
+; takers and the game wanders off to play itself (DEMO).
 ;==========================================================================
 !zone titlescreen
 TITLESCREEN:
@@ -237,14 +240,39 @@ TITLESCREEN:
         lda #$01
         sta TBPH
         jsr MUSTART
+        lda #DEMOSECS       ; wind up the attract-mode timer
+        sta DSECS
+        lda JIFFY
+        sta DJLAST
 .wait:  jsr TCYCTICK
         jsr TBLINK
         jsr MUSTICK
         jsr GETIN
         bne .done
         jsr JOYRAW
+        tax
         and #$10
-        beq .wait
+        bne .rel            ; fire - on to the menu
+        txa
+        bne .stir           ; a wiggle on the stick rearms the timer
+        lda JIFFY           ; idle - count seconds toward the demo
+        sec
+        sbc DJLAST
+        cmp #60
+        bcc .wait
+        lda DJLAST
+        clc
+        adc #60
+        sta DJLAST
+        dec DSECS
+        bne .wait
+        jsr MUSTOP          ; nobody home - the game sells itself
+        jmp DEMO
+.stir:  lda #DEMOSECS
+        sta DSECS
+        lda JIFFY
+        sta DJLAST
+        jmp .wait
 .rel:   jsr JOYRAW          ; let go of fire before the menu
         and #$10
         bne .rel
@@ -1053,6 +1081,270 @@ WINNER:
         and #$10
         beq .wait
 .done:  jmp MAIN
+
+;==========================================================================
+; DEMO - attract mode: the machine deals itself a game and plays it
+;
+; entered from the title screen after DEMOSECS idle seconds. a player
+; count is drawn from DEMONP, then each turn DEMOAI picks a move: the
+; piece lights up with its reach rings, a beat, and the move lands.
+; any key or joystick input bails straight to the menu (MENU); a win,
+; or DEMOTURNS turns without one, goes back to the title.
+;==========================================================================
+!zone demo
+DEMO:
+        ldx #$FF            ; we jumped out of TITLESCREEN - tidy up
+        txs
+        lda JIFFY           ; seed the noise maker (never zero)
+        bne +
+        lda #$A5
++       sta RNDS
+        jsr RND
+        and #3
+        tax
+        lda DEMONP,x
+        sta NPLAYERS
+        lda #1
+        sta HINTFLAG        ; the rings are the whole show
+        lda #0
+        sta TIMERSEC        ; no shot clock in the demo
+        jsr INITGAME
+        jsr CHROME
+        +MSG STR_DEMO, 0, COL_TITLE
+        +PUTS STR_DEMO2, WINROW, 0
+        lda #WINROW
+        sta TMPROW
+        lda #0
+        sta TMPCOL
+        lda #MSGW
+        sta CNT2
+        lda #COL_HELP
+        jsr SPANCOL
+        lda #0
+        sta CURPLAYER
+        lda #DEMOTURNS
+        sta DTURNS
+.turn:  lda CURPLAYER
+        clc
+        adc #1
+        sta PVAL
+        lda #0
+        sta SELFLAG
+        jsr CLRREACH
+        jsr STATUS
+        jsr DRAWBOARD
+        jsr DEMOAI
+        bcc .pass           ; boxed in - pass the turn
+        lda BSR             ; act one: pick the piece up
+        sta SELR
+        lda BSC
+        sta SELC
+        lda #1
+        sta SELFLAG
+        jsr COMPREACH
+        jsr DRAWBOARD
+        jsr BLIPSEL
+        lda #30
+        jsr DEMOWAIT
+        bcs .exit
+        lda BDR             ; act two: put it down
+        sta CURSR
+        lda BDC
+        sta CURSC
+        jsr DOMOVE
+        lda #0
+        sta SELFLAG
+        jsr CLRREACH
+        jsr DRAWBOARD
+        jsr BLIPMOVE
+        jsr CHECKWIN
+        bcs .win
+        lda #15
+        jsr DEMOWAIT
+        bcs .exit
+.pass:  ldx CURPLAYER
+        inx
+        cpx NPLAYERS
+        bcc +
+        ldx #0
++       stx CURPLAYER
+        dec DTURNS
+        bne .turn
+        jmp MAIN            ; nobody won - back to the title
+.win:   +MSG STR_WIN, 0, COL_TITLE
+        ldx #MSGROW         ; poke the winner's number into the message
+        lda SCRLO,x
+        sta PTR2
+        lda SCRHI,x
+        sta PTR2+1
+        ldy #7
+        lda CURPLAYER
+        clc
+        adc #$31            ; screen code '1'
+        sta (PTR2),y
+        jsr JINGLE
+        lda #180
+        jsr DEMOWAIT
+        bcs .exit
+        jmp MAIN
+.exit:  jmp MENU            ; somebody's here - straight to the menu
+
+; DEMOWAIT - wait A frames, watching the door. carry set = somebody
+; touched a key or the stick (joystick waits for release so the menu
+; doesn't catch a phantom fire).
+!zone demowait
+DEMOWAIT:
+        sta T3
+.fr:    lda JIFFY
+.sync:  cmp JIFFY
+        beq .sync
+        jsr GETIN
+        bne .hit
+        jsr JOYRAW
+        bne .joy
+        dec T3
+        bne .fr
+        clc
+        rts
+.joy:   jsr JOYRAW
+        bne .joy
+.hit:   sec
+        rts
+
+;==========================================================================
+; DEMOAI - the demo's whole brain: pure greed
+;
+; for every one of our pieces, flood its legal moves (COMPREACH) and
+; score each landing hole by the ground it gains on the target corner
+; tip (DIST, +100 so it stays unsigned). best gain wins; dead heats
+; flip a coin so no two demos play alike. carry set with the move in
+; BSR/BSC -> BDR/BDC, carry clear if the player can't move at all.
+;==========================================================================
+!zone demoai
+DEMOAI:
+        lda #0
+        sta BSCORE          ; 0 = nothing found (real scores are 44+)
+        sta AR
+.arow:  ldx AR
+        lda ROWSTART,x
+        sta AC
+        lda ROWLEN,x
+        sta ACNT
+.acol:  lda AR
+        sta TMPR
+        lda AC
+        sta TMPC
+        jsr GETCELL
+        cmp PVAL
+        beq +
+        jmp .anext
++       lda AR              ; one of ours - flood its moves
+        sta SELR
+        lda AC
+        sta SELC
+        jsr COMPREACH
+        lda AR
+        sta TMPR
+        lda AC
+        sta TMPC
+        jsr DIST
+        sta SDIST           ; the ground we hold standing still
+        lda #0
+        sta XR
+.xrow:  ldx XR
+        lda ROWSTART,x
+        sta XC
+        lda ROWLEN,x
+        sta XCNT
+.xcol:  lda XR
+        sta TMPR
+        lda XC
+        sta TMPC
+        jsr GETREACH
+        cmp #1
+        bne .xnext
+        jsr DIST            ; score = 100 + here - there
+        sta T1
+        lda #100
+        clc
+        adc SDIST
+        sec
+        sbc T1
+        sta ASCORE
+        cmp BSCORE
+        bcc .xnext          ; worse - never mind
+        bne .take           ; strictly better - grab it
+        jsr RND             ; dead heat - flip a coin
+        lsr
+        bcc .xnext
+.take:  lda ASCORE
+        sta BSCORE
+        lda AR
+        sta BSR
+        lda AC
+        sta BSC
+        lda XR
+        sta BDR
+        lda XC
+        sta BDC
+.xnext: inc XC
+        inc XC
+        dec XCNT
+        bne .xcol
+        inc XR
+        lda XR
+        cmp #17
+        bcc .xrow
+.anext: inc AC
+        inc AC
+        dec ACNT
+        beq +
+        jmp .acol
++       inc AR
+        lda AR
+        cmp #17
+        bcs +
+        jmp .arow
++       lda BSCORE
+        beq .none
+        sec
+        rts
+.none:  clc
+        rts
+
+; DIST - how far TMPR/TMPC sits from the current player's target tip:
+; 2*|dr| + |dc|. rows weigh double so the pull is toward the far point
+; of the corner, which packs the triangle from the back.
+!zone dist
+DIST:
+        ldx CURPLAYER
+        ldy TARGETC,x
+        lda TMPR
+        sec
+        sbc TIPR,y
+        bcs +
+        eor #$FF
+        adc #1              ; carry is clear here, so this is -A
++       asl
+        sta T2
+        lda TMPC
+        sec
+        sbc TIPC,y
+        bcs +
+        eor #$FF
+        adc #1
++       clc
+        adc T2
+        rts
+
+; RND - 8-bit lfsr, taps $1D. cheap and cheerful.
+!zone rnd
+RND:    lda RNDS
+        asl
+        bcc +
+        eor #$1D
++       sta RNDS
+        rts
 
 ;==========================================================================
 ; CHROME - clear screen and draw the static game screen furniture
@@ -2422,6 +2714,12 @@ CORNERS:
 ; corner 5 - upper left
 !byte  4, 0, 4, 2, 4, 4, 4, 6, 5, 1, 5, 3, 5, 5, 6, 2, 6, 4, 7, 3
 
+; attract mode: player counts worth watching, and each corner's tip
+; (the far point of the triangle) for the greedy distance score
+DEMONP: !byte 2,3,4,6
+TIPR:   !byte  0, 4,12,16,12, 4
+TIPC:   !byte 12,24,24,12, 0, 0
+
 ; row base pointers for the padded board / reach arrays (22 rows)
 BROWLO: !for i, 0, 21 { !byte <(BOARD + i*32) }
 BROWHI: !for i, 0, 21 { !byte >(BOARD + i*32) }
@@ -2512,6 +2810,10 @@ BT_LINE2:   !scr "checkers",0
 STR_TCODE:  !scr "code by claude",0
 STR_PRESS:  !scr "press space or fire",0
 
+; attract mode
+STR_DEMO:   !scr "** demo mode **",0
+STR_DEMO2:  !scr "any key to play",0
+
 ; rules screen text
 STR_R01:    !scr "chinese checkers : rules",0
 STR_R02:    !scr "each player has 10 pegs in a corner.",0
@@ -2591,5 +2893,23 @@ HINTFLAG:  !byte 1
 TIMERSEC:  !byte 0          ; seconds per move, 0 = no timer
 TCOUNT:    !byte 0          ; seconds left this turn
 TJLAST:    !byte 0          ; jiffy latch for the 1s tick
+DSECS:     !byte 0          ; title: idle seconds left before the demo
+DJLAST:    !byte 0          ; title: jiffy latch for that countdown
+DTURNS:    !byte 0          ; demo: turns left before giving up
+RNDS:      !byte 0          ; lfsr state
+BSCORE:    !byte 0          ; demo brain: best score so far / its move
+BSR:       !byte 0
+BSC:       !byte 0
+BDR:       !byte 0
+BDC:       !byte 0
+ASCORE:    !byte 0          ; score of the move being weighed
+SDIST:     !byte 0          ; distance of the piece standing still
+AR:        !byte 0          ; piece scan cursor
+AC:        !byte 0
+ACNT:      !byte 0
+XR:        !byte 0          ; destination scan cursor
+XC:        !byte 0
+XCNT:      !byte 0
+T2:        !byte 0
 HOMEC:     !byte 0,0,0,0,0,0
 TARGETC:   !byte 0,0,0,0,0,0
