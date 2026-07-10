@@ -22,9 +22,8 @@ COLRAM   = $D800
 GETIN    = $FFE4
 JIFFY    = $00A2            ; kernal jiffy clock (low byte)
 
-;--- characters (screen codes, uppercase/gfx set) ------------------------
-CH_BALL  = $51              ; filled circle  (peg)
-CH_RING  = $57              ; open circle    (empty hole)
+;--- characters (custom charset; 0-63 copied from rom for text) ----------
+CH_BALL0 = 64               ; peg glyph, x phase 0 (see CHARSETINIT)
 CH_SPC   = $20
 
 ;--- colors --------------------------------------------------------------
@@ -36,10 +35,16 @@ COL_HELP  = $0F
 COL_BAD   = $0A
 
 ;--- screen layout -------------------------------------------------------
-BOARDTOP  = 3               ; screen row of board row 0
-BOARDLEFT = 7               ; screen col of board col 0
-STATUSROW = 21
-MSGROW    = 22
+; the board sits on a 7px-horizontal / 12px-vertical lattice so the star
+; comes out equilateral (14x12px triangles): hole (r,c) is drawn at pixel
+; (BOARDX + 7*c, 12*r).  it spans the full 25 rows, so all text lives in
+; the corners around the star.
+CHSET     = $3800           ; custom charset (vic bank 0)
+BOARDX    = 72              ; pixel x of board col 0 (centers 175px star)
+STATUSROW = 0               ; "player n" - top right, next to the title
+MSGROW    = 21              ; message zone: MSGW cols at bottom left
+WINROW    = 22
+MSGW      = 16
 
 ;--- zero page -----------------------------------------------------------
 PTR   = $FB                 ; board/reach cell pointer
@@ -103,6 +108,9 @@ MAIN:
         sta $02             ; fake joystick port idles released
 }
         jsr SIDINIT
+        jsr CHARSETINIT
+        lda #$1E            ; screen at $0400, charset at $3800
+        sta $D018
         lda #$01
         sta HINTFLAG        ; move hints start enabled
         lda #$80
@@ -166,7 +174,7 @@ TURNSTART:
         sta SELFLAG
         jsr CLRREACH
         jsr STATUS
-        +MSG STR_SELECT, 13, COL_TEXT
+        +MSG STR_SELECT, 0, COL_TEXT
         jsr FINDCURSOR
         jsr DRAWBOARD
         lda #$10
@@ -520,7 +528,7 @@ ACTION:
         lda #$10
         sta BLINKPH
         jsr CURSORDRAW
-        +MSG STR_DEST, 9, COL_TEXT
+        +MSG STR_DEST, 0, COL_TEXT
         jsr BLIPSEL
         jmp KEYLOOP
 
@@ -558,7 +566,7 @@ ACTION:
         jmp TURNSTART
 
 .illegal:
-        +MSG STR_ILLEGAL, 13, COL_BAD
+        +MSG STR_ILLEGAL, 0, COL_BAD
         jsr BEEPBAD
         jmp KEYLOOP
 
@@ -580,9 +588,9 @@ TOGGLEHINT:
         jsr CURSORDRAW
         lda HINTFLAG
         beq .off
-        +MSG STR_HINTON, 12, COL_TEXT
+        +MSG STR_HINTON, 0, COL_TEXT
         jmp .blip
-.off:   +MSG STR_HINTOFF, 12, COL_TEXT
+.off:   +MSG STR_HINTOFF, 0, COL_TEXT
 .blip:  jsr BLIPSEL
         jmp KEYLOOP
 
@@ -601,7 +609,7 @@ CANCEL:
         lda #$10
         sta BLINKPH
         jsr CURSORDRAW
-        +MSG STR_SELECT, 13, COL_TEXT
+        +MSG STR_SELECT, 0, COL_TEXT
         jmp KEYLOOP
 
 ;==========================================================================
@@ -609,18 +617,27 @@ CANCEL:
 ;==========================================================================
 !zone winner
 WINNER:
-        +MSG STR_WIN, 5, COL_TITLE
+        +MSG STR_WIN, 0, COL_TITLE
         ; poke the winner's number into the message
         ldx #MSGROW
         lda SCRLO,x
         sta PTR2
         lda SCRHI,x
         sta PTR2+1
-        ldy #12
+        ldy #7
         lda CURPLAYER
         clc
         adc #$31            ; screen code '1'
         sta (PTR2),y
+        +PUTS STR_WIN2, WINROW, 0
+        lda #WINROW
+        sta TMPROW
+        lda #0
+        sta TMPCOL
+        lda #MSGW
+        sta CNT2
+        lda #COL_TITLE
+        jsr SPANCOL
         jsr JINGLE
 .rel:   jsr JOYRAW          ; wait for fire released first
         and #$10
@@ -639,16 +656,30 @@ WINNER:
 !zone chrome
 CHROME:
         jsr CLS
-        +PUTS STR_TITLE, 0, 12
+        +PUTS STR_TITLE, 0, 0
         lda #0
         sta TMPROW
+        sta TMPCOL
+        lda #16
+        sta CNT2
         lda #COL_TITLE
-        jsr COLROW
-        +PUTS STR_F1, 23, 11
-        lda #23
+        jsr SPANCOL
+        +PUTS STR_F1A, 22, 29
+        +PUTS STR_F3A, 23, 29
+        +PUTS STR_QA,  24, 29
+        lda #29
+        sta TMPCOL
+        lda #10
+        sta CNT2
+        lda #22
         sta TMPROW
-        lda #COL_HELP
-        jmp COLROW
+.chelp: lda #COL_HELP
+        jsr SPANCOL
+        inc TMPROW
+        lda TMPROW
+        cmp #25
+        bcc .chelp
+        rts
 
 ;==========================================================================
 ; REDRAWGAME - rebuild the whole game screen from game state
@@ -661,9 +692,9 @@ REDRAWGAME:
         jsr DRAWBOARD
         lda SELFLAG
         beq .nosel
-        +MSG STR_DEST, 9, COL_TEXT
+        +MSG STR_DEST, 0, COL_TEXT
         jmp .cur
-.nosel: +MSG STR_SELECT, 13, COL_TEXT
+.nosel: +MSG STR_SELECT, 0, COL_TEXT
 .cur:   lda #$10
         sta BLINKPH
         jmp CURSORDRAW
@@ -1077,6 +1108,11 @@ FINDCURSOR:
 ; drawing
 ;==========================================================================
 ; DRAWCELL: draw hole TMPR/TMPC. leaves PTR2=screen row base, Y=screen col
+; DRAWCELL: draw hole TMPR/TMPC.  holes sit on a 7x12 pixel lattice, so a
+; glyph can straddle up to 2x2 chars; the codes come from the pre-shifted
+; variants built by CHARSETINIT, keyed on x phase (BXPH).  CHARV holds the
+; glyph set offset (0=ball, 21=ring, +$80 reverse).  leaves DROW/DCOL/
+; DNR/DNC behind for CURSORDRAW.
 !zone drawcell
 DRAWCELL:
         jsr GETCELL
@@ -1090,18 +1126,18 @@ DRAWCELL:
         bne .rdest
 .plain: lda #COL_HOLE
         sta COLV
-        lda #CH_RING
+        lda #21
         sta CHARV
         jmp .plot
 .rdest: lda #COL_REACH
         sta COLV
-        lda #CH_RING
+        lda #21
         sta CHARV
         jmp .plot
 .piece: tax
         lda PCOLORS-1,x
         sta COLV
-        lda #CH_BALL
+        lda #0
         sta CHARV
 .plot:  ; reverse the selected piece
         lda SELFLAG
@@ -1115,19 +1151,35 @@ DRAWCELL:
         lda CHARV
         ora #$80
         sta CHARV
-.nosel: lda TMPR
+.nosel: ldx TMPC
+        lda BXCOL,x
+        sta DCOL
+        ldy BXPH,x
+        ldx TMPR
+        lda BYROW,x
+        sta DROW
+        lda VNCOL,y
+        sta DNC
+        lda VNROW,y
+        sta DNR
+        lda VBASE,y
         clc
-        adc #BOARDTOP
+        adc CHARV
+        sta DCODE
+        lda #0
+        sta DI
+.rlp:   lda DROW
+        clc
+        adc DI
         tax
         lda SCRLO,x
         sta PTR2
         lda SCRHI,x
         sta PTR2+1
-        lda TMPC
-        clc
-        adc #BOARDLEFT
-        tay
-        lda CHARV
+        ldy DCOL
+        lda #0
+        sta DJ
+.clp:   lda DCODE
         sta (PTR2),y
         lda PTR2+1
         pha
@@ -1138,6 +1190,16 @@ DRAWCELL:
         sta (PTR2),y
         pla
         sta PTR2+1
+        inc DCODE
+        iny
+        inc DJ
+        lda DJ
+        cmp DNC
+        bcc .clp
+        inc DI
+        lda DI
+        cmp DNR
+        bcc .rlp
         rts
 
 ; DRAWBOARD: redraw every hole
@@ -1162,6 +1224,7 @@ DRAWBOARD:
         rts
 
 ; CURSORDRAW: draw the cursor cell, reversed when blink phase is on
+; (flips every char of the glyph, using DRAWCELL's DROW/DCOL/DNR/DNC)
 !zone cursordraw
 CURSORDRAW:
         lda CURSR
@@ -1170,11 +1233,34 @@ CURSORDRAW:
         sta TMPC
         jsr DRAWCELL
         lda BLINKPH
-        beq +
-        lda (PTR2),y
+        bne +
+        rts
++       lda #0
+        sta DI
+.rlp:   lda DROW
+        clc
+        adc DI
+        tax
+        lda SCRLO,x
+        sta PTR2
+        lda SCRHI,x
+        sta PTR2+1
+        ldy DCOL
+        lda #0
+        sta DJ
+.clp:   lda (PTR2),y
         eor #$80
         sta (PTR2),y
-+       rts
+        iny
+        inc DJ
+        lda DJ
+        cmp DNC
+        bcc .clp
+        inc DI
+        lda DI
+        cmp DNR
+        bcc .rlp
+        rts
 
 ; BLINKTICK: flip the cursor with the jiffy clock
 !zone blinktick
@@ -1192,22 +1278,19 @@ BLINKTICK:
 ;==========================================================================
 !zone status
 STATUS:
-        lda #STATUSROW
-        sta TMPROW
-        jsr CLEARROW
-        +PUTS STR_PLAYER, STATUSROW, 15
+        +PUTS STR_PLAYER, STATUSROW, 24
         ldx #STATUSROW
         lda SCRLO,x
         sta PTR2
         lda SCRHI,x
         sta PTR2+1
-        ldy #22
+        ldy #31
         lda CURPLAYER
         clc
         adc #$31            ; screen code '1'
         sta (PTR2),y
-        ldy #24
-        lda #CH_BALL
+        ldy #33
+        lda #CH_BALL0
         sta (PTR2),y
         lda PTR2+1
         clc
@@ -1216,7 +1299,7 @@ STATUS:
         ldx CURPLAYER
         lda PCOLORS,x
         sta (PTR2),y
-        ldy #22
+        ldy #31
         lda #COL_TEXT
         sta (PTR2),y
         rts
@@ -1243,16 +1326,41 @@ PUTS:
         bne .l
 .d:     rts
 
-; CLEARROW: blank screen row TMPROW
-!zone clearrow
-CLEARROW:
+; SPANCLR: blank CNT2 cells at TMPROW/TMPCOL
+; (the board shares rows with the text zones, so never blank a whole row)
+!zone spanclr
+SPANCLR:
         ldx TMPROW
         lda SCRLO,x
+        clc
+        adc TMPCOL
         sta PTR2
         lda SCRHI,x
+        adc #0
         sta PTR2+1
         lda #CH_SPC
-        ldy #39
+        ldy CNT2
+        dey
+.l:     sta (PTR2),y
+        dey
+        bpl .l
+        rts
+
+; SPANCOL: set color ram of CNT2 cells at TMPROW/TMPCOL to A
+!zone spancol
+SPANCOL:
+        pha
+        ldx TMPROW
+        lda SCRLO,x
+        clc
+        adc TMPCOL
+        sta PTR2
+        lda SCRHI,x
+        adc #$D4
+        sta PTR2+1
+        pla
+        ldy CNT2
+        dey
 .l:     sta (PTR2),y
         dey
         bpl .l
@@ -1276,15 +1384,19 @@ COLROW:
         bpl .l
         rts
 
-; MSGSHOW: message line. A=color, STRP=string, TMPCOL=column
+; MSGSHOW: message line. A=color, STRP=string (bottom-left zone, MSGW wide)
 !zone msgshow
 MSGSHOW:
         pha
         lda #MSGROW
         sta TMPROW
-        jsr CLEARROW
+        lda #0
+        sta TMPCOL
+        lda #MSGW
+        sta CNT2
+        jsr SPANCLR
         pla
-        jsr COLROW
+        jsr SPANCOL
         jmp PUTS
 
 ; CLS: clear screen, color ram to white
@@ -1388,6 +1500,140 @@ WAITFR:
         rts
 
 ;==========================================================================
+; CHARSETINIT - build the custom charset at CHSET
+;
+; chars 0-63 come straight from rom so text keeps working.  the peg and
+; hole are 7x7 pixel glyphs on a 7px/12px lattice, so every hole needs a
+; copy of its glyph pre-shifted to its x phase (0-7); odd phases also sit
+; 4px down and spill into a second char row.  that makes 21 chars per
+; glyph set, laid out row-major per variant: ball at 64, ring at 85, and
+; reverse-video sets at 192/213 so the usual ora #$80 keeps working.
+; the reverse glyphs are the originals eor'd with a solid 7x7 square, so
+; a reversed hole is an inverted square whatever its phase.
+;==========================================================================
+!zone charsetinit
+CHARSETINIT:
+        sei
+        lda $01
+        pha
+        lda #$33            ; char rom in at $d000
+        sta $01
+        ldx #0
+.cp:    lda $D000,x         ; text chars 0-63 -> ram
+        sta CHSET,x
+        lda $D100,x
+        sta CHSET+$100,x
+        inx
+        bne .cp
+        pla
+        sta $01
+        cli
+        lda #0
+        tax
+.cl:    sta CHSET+$200,x    ; blank chars 64-255
+        sta CHSET+$300,x
+        sta CHSET+$400,x
+        sta CHSET+$500,x
+        sta CHSET+$600,x
+        sta CHSET+$700,x
+        inx
+        bne .cl
+        lda #0
+        sta GG
+.glyph: lda GG              ; STRP -> 7-byte source glyph
+        asl
+        asl
+        asl
+        sec
+        sbc GG              ; *7
+        clc
+        adc #<GLYPHS
+        sta STRP
+        lda #>GLYPHS
+        adc #0
+        sta STRP+1
+        lda #0
+        sta VV
+.var:   ldx VV              ; PTR -> char data of this variant
+        lda VBASE,x
+        ldy GG
+        clc
+        adc GBOFF,y
+        sta T1
+        lda #0              ; PTR = CHSET + code*8
+        asl T1
+        rol
+        asl T1
+        rol
+        asl T1
+        rol
+        clc
+        adc #>CHSET
+        sta PTR+1
+        lda T1
+        sta PTR
+        lda #0
+        sta KK
+.row:   ldy KK
+        lda (STRP),y
+        sta HIB
+        lda #0
+        sta LOB
+        ldx VV              ; shift right by the x phase
+        beq .sh0
+.sh:    lsr HIB
+        ror LOB
+        dex
+        bne .sh
+.sh0:   lda VV              ; pixel row = y phase + k (4px down when odd)
+        and #1
+        beq +
+        lda #4
++       clc
+        adc KK
+        tax
+        and #7
+        sta T1              ; row within the char
+        txa
+        and #8              ; rows 8-10 land in the second char row,
+        beq +
+        ldx VV              ; which is VNCOL chars further on
+        lda VNCOL,x
+        asl
+        asl
+        asl
++       clc
+        adc T1
+        tay
+        lda HIB
+        sta (PTR),y
+        ldx VV
+        lda VNCOL,x
+        cmp #2
+        bne .one
+        tya                 ; spill into the char to the right
+        clc
+        adc #8
+        tay
+        lda LOB
+        sta (PTR),y
+.one:   inc KK
+        lda KK
+        cmp #7
+        bcc .row
+        inc VV
+        lda VV
+        cmp #8
+        bcs +
+        jmp .var
++       inc GG
+        lda GG
+        cmp #4
+        bcs +
+        jmp .glyph
++       rts
+
+;==========================================================================
 ; data
 ;==========================================================================
 !zone data
@@ -1432,6 +1678,24 @@ RROWHI: !for i, 0, 21 { !byte >(REACH + i*32) }
 SCRLO:  !for i, 0, 24 { !byte <(SCREEN + i*40) }
 SCRHI:  !for i, 0, 24 { !byte >(SCREEN + i*40) }
 
+; custom charset source glyphs (7px wide, bits 7-1) - see CHARSETINIT
+GLYPHS:
+BALLG:  !byte $38,$7C,$FE,$FE,$FE,$7C,$38   ; peg
+RINGG:  !byte $38,$44,$82,$82,$82,$44,$38   ; empty hole
+RBALLG: !byte $C6,$82,$00,$00,$00,$82,$C6   ; peg  eor solid square
+RRINGG: !byte $C6,$BA,$7C,$7C,$7C,$BA,$C6   ; hole eor solid square
+GBOFF:  !byte 0,21,128,149                  ; char offset of each glyph set
+
+; glyph variant layout, indexed by x phase
+VBASE:  !byte 64,65,67,69,73,75,79,81       ; first char code
+VNCOL:  !byte 1,1,2,2,2,2,2,2               ; chars wide
+VNROW:  !byte 1,2,1,2,1,2,1,2               ; chars tall
+
+; hole (r,c) -> screen char col / x phase / char row
+BXCOL:  !for i, 0, 24 { !byte (BOARDX + 7*i) >> 3 }
+BXPH:   !for i, 0, 24 { !byte (BOARDX + 7*i) & 7 }
+BYROW:  !for i, 0, 16 { !byte (12*i) >> 3 }
+
 ; strings (screen codes)
 STR_TITLE:  !scr "chinese checkers",0
 STR_CRED:   !scr "(c) 2026 vattenmelon",0
@@ -1442,10 +1706,13 @@ STR_HLP3:   !scr "q          : cancel pick",0
 STR_GOAL:   !scr "first to fill the far corner wins",0
 STR_PLAYER: !scr "player",0
 STR_SELECT: !scr "select a piece",0
-STR_DEST:   !scr "move where? (q=cancel)",0
+STR_DEST:   !scr "move where?",0
 STR_ILLEGAL:!scr "illegal move!",0
-STR_WIN:    !scr "player   wins!  space=new game",0
-STR_F1:     !scr "f1:rules  f3:hints",0
+STR_WIN:    !scr "player   wins!",0
+STR_WIN2:   !scr "space=new game",0
+STR_F1A:    !scr "f1: rules",0
+STR_F3A:    !scr "f3: hints",0
+STR_QA:     !scr "q : cancel",0
 STR_MF1:    !scr "in game: f1 rules, f3 move hints",0
 STR_HINTON: !scr "move hints: on",0
 STR_HINTOFF:!scr "move hints: off",0
@@ -1497,6 +1764,18 @@ ASNBASE:   !byte 0
 CIDX:      !byte 0
 CHARV:     !byte 0
 COLV:      !byte 0
+DROW:      !byte 0          ; DRAWCELL: top char row of the glyph
+DCOL:      !byte 0          ; DRAWCELL: left char col
+DNR:       !byte 0          ; DRAWCELL: chars tall
+DNC:       !byte 0          ; DRAWCELL: chars wide
+DCODE:     !byte 0
+DI:        !byte 0
+DJ:        !byte 0
+GG:        !byte 0          ; CHARSETINIT loop counters / shift regs
+VV:        !byte 0
+KK:        !byte 0
+HIB:       !byte 0
+LOB:       !byte 0
 JIX:       !byte 0
 DELTA:     !byte 0
 JCUR:      !byte 0

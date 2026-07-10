@@ -8,7 +8,9 @@ assembly. 2–6 players, hotseat, full rules enforcement.
 ## Features
 
 - Graphical top-down view of the classic star board (121 holes), drawn
-  with PETSCII ball/circle characters and per-cell color RAM
+  as an equilateral star: a custom charset renders 7×7-pixel pegs on a
+  14×12-pixel hex lattice (holes straddle character cells), with
+  per-cell color RAM
 - 2 to 6 players with standard corner assignments (opposite pairs for 2
   and 4 players, alternating corners for 3, all six for 6)
 - Full Chinese Checkers rules:
@@ -61,8 +63,12 @@ Load on real hardware or any emulator: `LOAD "*",8,1` then `RUN`.
 - Legal-move computation: BFS over the jump graph (queue in `$4600`),
   with the source hole vacated during the search for correct hop
   physics; single steps are added afterwards
-- Pure KERNAL I/O (`GETIN`), default uppercase/graphics charset, no
-  interrupts stolen — the whole game is a ~3 KB PRG
+- Pure KERNAL I/O (`GETIN`), no interrupts stolen — the whole game is
+  a ~4.7 KB PRG
+- Custom charset at `$3800`, built at startup: text chars 0–63 copied
+  from ROM, plus peg/hole glyphs pre-shifted to every pixel phase the
+  14×12 lattice needs (holes can straddle up to 2×2 chars); reverse-video
+  copies live at +128 so selection/cursor still work with `ORA #$80`
 - Joystick port 2 is read at `$DC00` with all column selects released
   (IRQs briefly masked) so the KERNAL keyboard scan can never bleed
   phantom input into the port; fire is edge-triggered, directions

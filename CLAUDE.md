@@ -2,7 +2,7 @@
 
 A complete Chinese Checkers game for the Commodore 64 in 6510 assembly
 (ACME syntax), single source file `main.asm` → `chinesecheckers.prg`
-(~3.2 KB). Fully functional and verified; see README.md for gameplay
+(~4.7 KB). Fully functional and verified; see README.md for gameplay
 features and controls. Session premise: written in the voice of a
 professional 1980s C64 developer. Branding: "(C) 2026 VATTENMELON".
 
@@ -83,9 +83,20 @@ x
   A destination is legal iff its REACH byte == 1. Legal cells render as
   white rings when `HINTFLAG` is set (F3 toggles it, display only —
   validation always uses REACH).
-- **Rendering**: PETSCII $51 (ball) / $57 (ring) + color RAM, default
-  charset, screen at $0400. Full-board redraw on state change; cursor =
-  reverse-bit blink driven by jiffy clock $A2.
+- **Rendering**: custom charset at `$3800` ($D018=$1E; chars 0-63 kept
+  from ROM for text). Hole (r,c) draws at pixel (72+7c, 12r) — a 14×12px
+  hex lattice, so the star is equilateral (√(7²+12²)≈14). Pegs/rings are
+  7×7px glyphs pre-shifted to each x phase by `CHARSETINIT` (21 chars
+  per set: ball@64, ring@85, reversed copies at +128 so `ORA #$80` still
+  reverses; the status-line peg is char 64 = `CH_BALL0`). A hole can
+  straddle up to 2×2 chars but no two holes ever share a char cell, so
+  per-cell color RAM works; `DRAWCELL` writes the block via
+  BXCOL/BXPH/BYROW + VBASE/VNCOL/VNROW tables and leaves DROW/DCOL/
+  DNR/DNC for `CURSORDRAW`. The board spans all 25 screen rows; chrome
+  lives in the corners (title top-left, status top-right, 16-col message
+  zone bottom-left at MSGROW=21, key help bottom-right). Never blank a
+  full row in-game — use SPANCLR/SPANCOL spans. Full-board redraw on
+  state change; cursor = reverse-bit blink driven by jiffy clock $A2.
 - **Pause/rules**: F1 (GETIN $85) → `HELPSCREEN` shows rules from the
   table-driven `RULETAB` (row, col, string ptr), waits for any key or
   fire, then `REDRAWGAME` rebuilds the whole screen from game state
