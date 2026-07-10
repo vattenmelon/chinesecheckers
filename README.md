@@ -17,6 +17,11 @@ assembly. 2–6 players, hotseat, full rules enforcement.
   per-cell color RAM
 - 2 to 6 players with standard corner assignments (opposite pairs for 2
   and 4 players, alternating corners for 3, all six for 6)
+- Optional per-move shot clock (off / 10 / 30 / 60 seconds, chosen in
+  the menu): the seconds tick down next to the status peg, turn red for
+  the last five, and beep with rising pitch for the last three; when
+  they run out the turn is forfeit and play passes to the next player;
+  the `F1` pause stops the clock
 - Full Chinese Checkers rules:
   - Move one step to an adjacent empty hole, **or**
   - Make a chain of jumps over single adjacent pieces (any color),
@@ -43,6 +48,7 @@ assembly. 2–6 players, hotseat, full rules enforcement.
 | `F1`           | Pause and show the rules     |
 | `F3`           | Toggle legal-move hints      |
 | `2`–`6`        | Choose player count (menu)   |
+| `0` `1` `3` `6` | Choose move timer: off/10s/30s/60s (menu; `SPACE`/`RETURN` = off) |
 | Any key / fire | Leave the title screen       |
 
 Joystick directions auto-repeat while held, and diagonal pushes move
@@ -69,7 +75,7 @@ Load on real hardware or any emulator: `LOAD "*",8,1` then `RUN`.
   with the source hole vacated during the search for correct hop
   physics; single steps are added afterwards
 - Pure KERNAL I/O (`GETIN`), no interrupts stolen — the whole game is
-  a ~5.5 KB PRG
+  a ~5.8 KB PRG
 - Custom charset at `$3800`, built at startup: text chars 0–63 copied
   from ROM, plus peg/hole glyphs pre-shifted to every pixel phase the
   14×12 lattice needs (holes can straddle up to 2×2 chars); reverse-video

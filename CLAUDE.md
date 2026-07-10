@@ -2,7 +2,7 @@
 
 A complete Chinese Checkers game for the Commodore 64 in 6510 assembly
 (ACME syntax), single source file `main.asm` → `chinesecheckers.prg`
-(~5.5 KB). Fully functional and verified; see README.md for gameplay
+(~5.8 KB). Fully functional and verified; see README.md for gameplay
 features and controls. Session premise: written in the voice of a
 professional 1980s C64 developer. Branding: "(C) 2026 VATTENMELON".
 
@@ -25,12 +25,15 @@ The whole game was verified without touching a real keyboard:
 
 ```sh
 x64sc -default -warp -sounddev dummy -limitcycles 70000000 \
-      -keybuf " 3sss s " -exitscreenshot out.png chinesecheckers.prg
+      -keybuf " 3 sss s " -exitscreenshot out.png chinesecheckers.prg
 ```
 
 - The title screen comes first and swallows one key (any key or fire
   dismisses it) — keybuf strings must lead with a throwaway key, hence
   the leading space above.
+- The menu asks two questions: player count (`2`-`6`), then move timer
+  (`0`/space/return = off, `1`=10s, `3`=30s, `6`=60s) — keybuf strings
+  need one key for each (the second space above picks timer off).
 
 - `-keybuf` types PETSCII into the KERNAL buffer, feeding gradually as
   the program drains it — this is why ALL game controls are plain
@@ -116,6 +119,19 @@ x
   (board, REACH highlights, selection, status) via `CHROME` + existing
   draw routines. Screen chrome lives in `CHROME`; use `REDRAWGAME`
   after anything that trashes the display.
+- **Move timer**: optional per-move shot clock chosen at the menu
+  (`TIMERSEC` = 0/10/30/60 s). `TURNSTART` winds `TCOUNT`/`TJLAST`;
+  `TIMERTICK` (polled from KEYLOOP) counts whole seconds off the jiffy
+  low byte drift-free (latch += 60 per tick) and returns carry set on
+  expiry → `TIMEUP` drops any selection and forfeits the turn.
+  `TIMERDRAW` paints the seconds at status-row cols 35-36 (red when
+  ≤5), and `BLIPPANIC` ticks with rising pitch at 3/2/1 s left (verify
+  audio by recording: `-sounddev wav -soundarg f.wav`, WITHOUT `-warp`
+  — warp silences the SID); `STATUS` tail-calls TIMERDRAW so
+  REDRAWGAME repaints it too, and
+  REDRAWGAME resyncs `TJLAST` so the F1 pause stops the clock.
+  Low-byte jiffy math is safe because KEYLOOP polls far more often
+  than every 4.2 s.
 - **Input**: KERNAL GETIN for keys; joystick port 2 polled at $DC00
   when no key pending (IRQs masked + port forced high to avoid keyboard
   scan bleed). Fire is edge-triggered; directions auto-repeat (12 then

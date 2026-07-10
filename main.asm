@@ -160,6 +160,29 @@ MAIN:
         sta NPLAYERS
         jsr BLIPSEL
 
+        ; second question: a per-move shot clock (default off)
+        +PUTS STR_ASK2, 11, 2
+.timk:  jsr GETIN
+        beq .timk
+        ldx #0              ; off: '0', space or return
+        cmp #'0'
+        beq .tgot
+        cmp #' '
+        beq .tgot
+        cmp #$0D
+        beq .tgot
+        ldx #10
+        cmp #'1'
+        beq .tgot
+        ldx #30
+        cmp #'3'
+        beq .tgot
+        ldx #60
+        cmp #'6'
+        bne .timk
+.tgot:  stx TIMERSEC
+        jsr BLIPSEL
+
         jsr INITGAME
         jsr CHROME
         lda #0
@@ -465,6 +488,10 @@ TURNSTART:
         sta PVAL
         lda #0
         sta SELFLAG
+        lda TIMERSEC        ; wind up the shot clock
+        sta TCOUNT
+        lda JIFFY
+        sta TJLAST
         jsr CLRREACH
         jsr STATUS
         +MSG STR_SELECT, 0, COL_TEXT
@@ -481,7 +508,10 @@ TURNSTART:
 !zone keyloop
 KEYLOOP:
         jsr BLINKTICK
-        jsr GETIN
+        jsr TIMERTICK
+        bcc +
+        jmp TIMEUP
++       jsr GETIN
         bne .key
         jmp JOYPOLL
 .key:   ; normalize lowercase petscii -> uppercase
@@ -980,6 +1010,8 @@ CHROME:
 ;==========================================================================
 !zone redrawgame
 REDRAWGAME:
+        lda JIFFY           ; the pause doesn't count against the clock
+        sta TJLAST
         jsr CHROME
         jsr STATUS
         jsr DRAWBOARD
@@ -1567,6 +1599,101 @@ BLINKTICK:
 +       rts
 
 ;==========================================================================
+; move timer - optional per-move shot clock (TIMERSEC=0/10/30/60)
+;==========================================================================
+; TIMERTICK: called from KEYLOOP. carry set = time is up.
+; counts whole seconds off the jiffy clock; adding 60 to the latch
+; instead of resyncing keeps it drift free however late we poll.
+!zone timertick
+TIMERTICK:
+        lda TIMERSEC
+        bne +
+        clc                 ; timer off
+        rts
++       lda JIFFY
+        sec
+        sbc TJLAST
+        cmp #60
+        bcc .idle           ; a second hasn't passed yet
+        lda TJLAST
+        clc
+        adc #60
+        sta TJLAST
+        dec TCOUNT
+        bne .draw
+        sec                 ; zero - turn is forfeit
+        rts
+.draw:  jsr TIMERDRAW
+        lda TCOUNT
+        cmp #4
+        bcs .idle
+        jsr BLIPPANIC       ; last three seconds tick audibly
+.idle:  clc
+        rts
+
+; TIMERDRAW: seconds left, two digits after the status ball.
+; white normally, red for the last five seconds.
+!zone timerdraw
+TIMERDRAW:
+        lda TIMERSEC
+        bne +
+        rts
++       ldx #STATUSROW
+        lda SCRLO,x
+        sta PTR2
+        lda SCRHI,x
+        sta PTR2+1
+        lda TCOUNT
+        ldx #0
+.tens:  cmp #10
+        bcc +
+        sbc #10
+        inx
+        bne .tens
++       pha
+        txa
+        ora #$30            ; screen code digits
+        ldy #35
+        sta (PTR2),y
+        pla
+        ora #$30
+        iny
+        sta (PTR2),y
+        lda PTR2+1
+        clc
+        adc #$D4            ; screen -> color ram
+        sta PTR2+1
+        ldx #COL_TEXT
+        lda TCOUNT
+        cmp #6
+        bcs +
+        ldx #COL_BAD
++       txa
+        ldy #35
+        sta (PTR2),y
+        iny
+        sta (PTR2),y
+        rts
+
+; TIMEUP: the clock ran out - drop any selection, growl, next player
+!zone timeup
+TIMEUP:
+        lda #0
+        sta SELFLAG
+        jsr CLRREACH
+        +MSG STR_TIMEUP, 0, COL_BAD
+        jsr BEEPBAD
+        lda #45
+        jsr WAITFR
+        ldx CURPLAYER
+        inx
+        cpx NPLAYERS
+        bcc +
+        ldx #0
++       stx CURPLAYER
+        jmp TURNSTART
+
+;==========================================================================
 ; STATUS - "PLAYER n" plus a ball in the player's color
 ;==========================================================================
 !zone status
@@ -1595,7 +1722,7 @@ STATUS:
         ldy #31
         lda #COL_TEXT
         sta (PTR2),y
-        rts
+        jmp TIMERDRAW
 
 ;==========================================================================
 ; text helpers
@@ -1763,6 +1890,16 @@ BLIPSEL:
         ldx #$40
         ldy #2
         jmp DOBEEP
+
+; BLIPPANIC: shot clock tick, pitch rises as TCOUNT (3..1) falls
+BLIPPANIC:
+        ldx TCOUNT
+        lda PANICF-1,x
+        ldx #$40            ; pulse
+        ldy #3
+        jmp DOBEEP
+
+PANICF: !byte $64,$54,$46   ; TCOUNT 1,2,3
 
 JINGLE:
         ldx #0
@@ -2091,6 +2228,8 @@ BYROW:  !for i, 0, 16 { !byte (12*i) >> 3 }
 STR_TITLE:  !scr "chinese checkers",0
 STR_CRED:   !scr "(c) 2026 vattenmelon",0
 STR_ASK:    !scr "how many players? (2-6)",0
+STR_ASK2:   !scr "move timer? 0=off 1=10s 3=30s 6=60s",0
+STR_TIMEUP: !scr "time up!",0
 STR_HLP1:   !scr "joy2/wasd  : move cursor",0
 STR_HLP2:   !scr "fire/space : select + move",0
 STR_HLP3:   !scr "q          : cancel pick",0
@@ -2185,5 +2324,8 @@ CYCPH:     !byte 0          ; title logo color cycle phase
 TLASTJ:    !byte 0          ; title rainbow tick latch
 TBPH:      !byte 0          ; title prompt blink phase
 HINTFLAG:  !byte 1
+TIMERSEC:  !byte 0          ; seconds per move, 0 = no timer
+TCOUNT:    !byte 0          ; seconds left this turn
+TJLAST:    !byte 0          ; jiffy latch for the 1s tick
 HOMEC:     !byte 0,0,0,0,0,0
 TARGETC:   !byte 0,0,0,0,0,0
