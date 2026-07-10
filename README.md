@@ -7,6 +7,10 @@ assembly. 2–6 players, hotseat, full rules enforcement.
 
 ## Features
 
+- Animated title screen: a big "CHINESE CHECKERS" logo in a custom
+  double-size font with the six peg colors cycling through the
+  letters, the star board fully set up in all six colors, and a
+  blinking key prompt
 - Graphical top-down view of the classic star board (121 holes), drawn
   as an equilateral star: a custom charset renders 7×7-pixel pegs on a
   14×12-pixel hex lattice (holes straddle character cells), with
@@ -39,6 +43,7 @@ assembly. 2–6 players, hotseat, full rules enforcement.
 | `F1`           | Pause and show the rules     |
 | `F3`           | Toggle legal-move hints      |
 | `2`–`6`        | Choose player count (menu)   |
+| Any key / fire | Leave the title screen       |
 
 Joystick directions auto-repeat while held, and diagonal pushes move
 diagonally across the board (the natural directions on a hex grid).
@@ -64,11 +69,14 @@ Load on real hardware or any emulator: `LOAD "*",8,1` then `RUN`.
   with the source hole vacated during the search for correct hop
   physics; single steps are added afterwards
 - Pure KERNAL I/O (`GETIN`), no interrupts stolen — the whole game is
-  a ~4.7 KB PRG
+  a ~5.5 KB PRG
 - Custom charset at `$3800`, built at startup: text chars 0–63 copied
   from ROM, plus peg/hole glyphs pre-shifted to every pixel phase the
   14×12 lattice needs (holes can straddle up to 2×2 chars); reverse-video
   copies live at +128 so selection/cursor still work with `ORA #$80`
+- The title logo font is generated at startup too: eight hand-drawn
+  7×7 letters are pixel-doubled into 14×14 glyphs (four chars each),
+  filling the free chars between the normal and reverse glyph sets
 - Joystick port 2 is read at `$DC00` with all column selects released
   (IRQs briefly masked) so the KERNAL keyboard scan can never bleed
   phantom input into the port; fire is edge-triggered, directions

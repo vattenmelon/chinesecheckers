@@ -24,7 +24,9 @@ JIFFY    = $00A2            ; kernal jiffy clock (low byte)
 
 ;--- characters (custom charset; 0-63 copied from rom for text) ----------
 CH_BALL0 = 64               ; peg glyph, x phase 0 (see CHARSETINIT)
+CH_RING0 = 85               ; ring glyph, x phase 0
 CH_SPC   = $20
+BIGCHAR  = 106              ; 2x2 title font: 8 letters x 4 chars (106-137)
 
 ;--- colors --------------------------------------------------------------
 COL_HOLE  = $0B             ; dark grey empty hole
@@ -109,6 +111,7 @@ MAIN:
 }
         jsr SIDINIT
         jsr CHARSETINIT
+        jsr BIGFONTINIT
         lda #$1E            ; screen at $0400, charset at $3800
         sta $D018
         lda #$01
@@ -118,6 +121,8 @@ MAIN:
         lda #$00
         sta $D020
         sta $D021
+        jsr CLS
+        jsr TITLESCREEN
         jsr CLS
 
         +PUTS STR_TITLE, 3, 12
@@ -160,6 +165,294 @@ MAIN:
         lda #0
         sta CURPLAYER
         jmp TURNSTART
+
+;==========================================================================
+; TITLESCREEN - the attract screen shown before the menu
+;
+; big "CHINESE CHECKERS" logo in the 2x2 custom font (colors cycle
+; through the six peg colors), the star board fully populated in all
+; six colors as the centerpiece, credits, and a blinking key prompt.
+; any key or fire drops through to the menu.
+;==========================================================================
+!zone titlescreen
+TITLESCREEN:
+        lda #<BT_LINE1
+        sta STRP
+        lda #>BT_LINE1
+        sta STRP+1
+        lda #0
+        sta TMPROW
+        lda #13
+        sta TMPCOL
+        jsr PUTBIG
+        lda #<BT_LINE2
+        sta STRP
+        lda #>BT_LINE2
+        sta STRP+1
+        lda #3
+        sta TMPROW
+        lda #12
+        sta TMPCOL
+        jsr PUTBIG
+        lda #0
+        sta CYCPH
+        jsr TITLECOLOR
+        +PUTS STR_CRED,  6,  0
+        +PUTS STR_TCODE, 6, 26
+        lda #6
+        sta TMPROW
+        lda #COL_HELP
+        jsr COLROW
+        jsr TITLESTAR
+        +PUTS STR_PRESS, 24, 10
+        lda #$FF            ; force both tickers to paint at once
+        sta TLASTJ
+        lda #$01
+        sta TBPH
+.wait:  jsr TCYCTICK
+        jsr TBLINK
+        jsr GETIN
+        bne .done
+        jsr JOYRAW
+        and #$10
+        beq .wait
+.rel:   jsr JOYRAW          ; let go of fire before the menu
+        and #$10
+        bne .rel
+.done:  rts
+
+;==========================================================================
+; PUTBIG - print STRP at TMPROW/TMPCOL in the 2x2 title font
+; each letter is 4 chars: top pair at TMPROW, bottom pair one row down.
+; unknown codes (spaces) just advance. leaves TMPCOL past the string.
+;==========================================================================
+!zone putbig
+PUTBIG:
+        ldy #0
+.ch:    lda (STRP),y
+        bne +
+        rts
++       sty T3
+        ldx #7
+.find:  cmp BIGSRC,x
+        beq .got
+        dex
+        bpl .find
+        bmi .adv
+.got:   txa
+        asl
+        asl
+        clc
+        adc #BIGCHAR
+        sta DCODE
+        ldx TMPROW
+        lda SCRLO,x
+        clc
+        adc TMPCOL
+        sta PTR2
+        lda SCRHI,x
+        adc #0
+        sta PTR2+1
+        ldx DCODE
+        txa
+        ldy #0
+        sta (PTR2),y
+        inx
+        txa
+        iny
+        sta (PTR2),y
+        inx
+        txa
+        ldy #40
+        sta (PTR2),y
+        inx
+        txa
+        iny
+        sta (PTR2),y
+.adv:   inc TMPCOL
+        inc TMPCOL
+        ldy T3
+        iny
+        bne .ch
+
+;==========================================================================
+; TITLECOLOR - paint the logo letters, cycling the six peg colors
+; starting from CYCPH (per-letter color ram, both title lines)
+;==========================================================================
+!zone titlecolor
+TITLECOLOR:
+        lda CYCPH
+        sta CIDX
+        lda #0
+        sta TMPROW
+        lda #13
+        sta TMPCOL
+        lda #7
+        sta CNT
+        jsr .line
+        lda #3
+        sta TMPROW
+        lda #12
+        sta TMPCOL
+        lda #8
+        sta CNT
+.line:  ldx TMPROW
+        lda SCRLO,x
+        clc
+        adc TMPCOL
+        sta PTR2
+        lda SCRHI,x
+        adc #$D4            ; straight into color ram
+        sta PTR2+1
+        ldy #0
+.lt:    ldx CIDX
+        lda PCOLORS,x
+        sta COLV
+        inx
+        cpx #6
+        bcc +
+        ldx #0
++       stx CIDX
+        lda COLV
+        sta (PTR2),y        ; top pair
+        iny
+        sta (PTR2),y
+        tya
+        clc
+        adc #39
+        tay
+        lda COLV
+        sta (PTR2),y        ; bottom pair
+        iny
+        sta (PTR2),y
+        tya
+        sec
+        sbc #40             ; back up to the next letter
+        tay
+        iny
+        dec CNT
+        bne .lt
+        rts
+
+; TCYCTICK: advance the logo rainbow every 8 jiffies
+!zone tcyctick
+TCYCTICK:
+        lda JIFFY
+        lsr
+        lsr
+        lsr
+        cmp TLASTJ
+        bne +
+        rts
++       sta TLASTJ
+        ldx CYCPH
+        inx
+        cpx #6
+        bcc +
+        ldx #0
++       stx CYCPH
+        jmp TITLECOLOR
+
+; TBLINK: blink the key prompt white/grey with the jiffy clock
+!zone tblink
+TBLINK:
+        lda JIFFY
+        and #$20
+        cmp TBPH
+        bne +
+        rts
++       sta TBPH
+        ldx #COL_TEXT
+        cmp #0
+        bne +
+        ldx #COL_HOLE
++       lda #24
+        sta TMPROW
+        lda #10
+        sta TMPCOL
+        lda #19
+        sta CNT2
+        txa
+        jmp SPANCOL
+
+;==========================================================================
+; TITLESTAR - the board as pin-up: one char per hole (phase-0 glyphs),
+; rings in grey, all six corner triangles filled in their peg colors.
+; hole (r,c) lands at screen (7+r, 7+c) - rows 7-23, cols 7-31.
+;==========================================================================
+!zone titlestar
+TITLESTAR:
+        lda #0
+        sta TMPR
+.row:   ldx TMPR
+        lda ROWSTART,x
+        sta TMPC
+        lda ROWLEN,x
+        sta CNT
+.col:   lda #CH_RING0
+        sta CHARV
+        lda #COL_HOLE
+        sta COLV
+        jsr TPLOT
+        inc TMPC
+        inc TMPC
+        dec CNT
+        bne .col
+        inc TMPR
+        lda TMPR
+        cmp #17
+        bcc .row
+        ; drop ten pegs into every corner
+        lda #0
+        sta PLIDX
+        sta CIDX
+.cn:    ldx PLIDX
+        lda PCOLORS,x
+        sta COLV
+        lda #10
+        sta CNT2
+.pg:    ldx CIDX
+        lda CORNERS,x
+        sta TMPR
+        lda CORNERS+1,x
+        sta TMPC
+        lda #CH_BALL0
+        sta CHARV
+        jsr TPLOT
+        inc CIDX
+        inc CIDX
+        dec CNT2
+        bne .pg
+        inc PLIDX
+        lda PLIDX
+        cmp #6
+        bcc .cn
+        rts
+
+; TPLOT: put char CHARV color COLV at title-star cell TMPR/TMPC
+!zone tplot
+TPLOT:
+        lda TMPR
+        clc
+        adc #7
+        tax
+        lda SCRLO,x
+        sta PTR2
+        lda SCRHI,x
+        sta PTR2+1
+        lda TMPC
+        clc
+        adc #7
+        tay
+        lda CHARV
+        sta (PTR2),y
+        lda PTR2+1
+        clc
+        adc #$D4
+        sta PTR2+1
+        lda COLV
+        sta (PTR2),y
+        rts
 
 ;==========================================================================
 ; TURNSTART - set up the current player's turn
@@ -1634,6 +1927,90 @@ CHARSETINIT:
 +       rts
 
 ;==========================================================================
+; BIGFONTINIT - build the 2x2 title font at chars BIGCHAR..BIGCHAR+31
+;
+; the eight letters of "CHINESE CHECKERS" are hand-drawn 7x7 glyphs
+; (BIGGLY); each pixel is doubled both ways via DBLTAB, giving a 14x14
+; letter in a 2x2 char block: top-left, top-right, bottom-left,
+; bottom-right at BIGCHAR + letter*4.  runs after CHARSETINIT (which
+; blanks chars 64-255); the block sits in the gap between the normal
+; glyph variants (64-105) and the reverse ones (192-233).
+;==========================================================================
+!zone bigfontinit
+BIGFONTINIT:
+        lda #<(CHSET + BIGCHAR*8)
+        sta PTR
+        lda #>(CHSET + BIGCHAR*8)
+        sta PTR+1
+        lda #0
+        sta GG
+.glyph: lda GG              ; STRP -> 8-byte source glyph
+        asl
+        asl
+        asl
+        clc
+        adc #<BIGGLY
+        sta STRP
+        lda #>BIGGLY
+        adc #0
+        sta STRP+1
+        lda #0
+        sta KK
+.row:   ldy KK
+        lda (STRP),y
+        pha
+        lsr
+        lsr
+        lsr
+        lsr
+        tax
+        lda DBLTAB,x
+        sta HIB             ; left half, pixels doubled
+        pla
+        and #$0F
+        tax
+        lda DBLTAB,x
+        sta LOB             ; right half
+        lda KK              ; source row k -> char rows 2k, 2k+1
+        and #3
+        asl
+        sta T1
+        lda KK
+        and #4
+        asl
+        asl                 ; rows 4-6 land in the bottom char pair
+        clc
+        adc T1
+        tay
+        lda HIB
+        sta (PTR),y
+        iny
+        sta (PTR),y
+        tya
+        clc
+        adc #7              ; right-hand char is 8 bytes on
+        tay
+        lda LOB
+        sta (PTR),y
+        iny
+        sta (PTR),y
+        inc KK
+        lda KK
+        cmp #8
+        bcc .row
+        lda PTR             ; next letter: 4 chars = 32 bytes on
+        clc
+        adc #32
+        sta PTR
+        bcc +
+        inc PTR+1
++       inc GG
+        lda GG
+        cmp #8
+        bcc .glyph
+        rts
+
+;==========================================================================
 ; data
 ;==========================================================================
 !zone data
@@ -1691,6 +2068,20 @@ VBASE:  !byte 64,65,67,69,73,75,79,81       ; first char code
 VNCOL:  !byte 1,1,2,2,2,2,2,2               ; chars wide
 VNROW:  !byte 1,2,1,2,1,2,1,2               ; chars tall
 
+; title font: the letters of "chinese checkers", 7x7 bold, bit 0 unused
+BIGSRC: !byte 3,8,9,14,5,19,11,18           ; screen codes c h i n e s k r
+BIGGLY: !byte $7C,$FE,$C0,$C0,$C0,$FE,$7C,$00   ; c
+        !byte $C6,$C6,$C6,$FE,$FE,$C6,$C6,$00   ; h
+        !byte $FE,$FE,$38,$38,$38,$FE,$FE,$00   ; i
+        !byte $C6,$E6,$F6,$DE,$CE,$C6,$C6,$00   ; n
+        !byte $FE,$FE,$C0,$F8,$C0,$FE,$FE,$00   ; e
+        !byte $7E,$C0,$C0,$7C,$06,$06,$FC,$00   ; s
+        !byte $C6,$CC,$D8,$F0,$D8,$CC,$C6,$00   ; k
+        !byte $FC,$C6,$C6,$FC,$D8,$CC,$C6,$00   ; r
+
+; nibble -> byte pixel doubler (%1010 -> %11001100)
+DBLTAB: !for i, 0, 15 { !byte (i&8)*24 + (i&4)*12 + (i&2)*6 + (i&1)*3 }
+
 ; hole (r,c) -> screen char col / x phase / char row
 BXCOL:  !for i, 0, 24 { !byte (BOARDX + 7*i) >> 3 }
 BXPH:   !for i, 0, 24 { !byte (BOARDX + 7*i) & 7 }
@@ -1716,6 +2107,12 @@ STR_QA:     !scr "q : cancel",0
 STR_MF1:    !scr "in game: f1 rules, f3 move hints",0
 STR_HINTON: !scr "move hints: on",0
 STR_HINTOFF:!scr "move hints: off",0
+
+; title screen
+BT_LINE1:   !scr "chinese",0
+BT_LINE2:   !scr "checkers",0
+STR_TCODE:  !scr "code by claude",0
+STR_PRESS:  !scr "press space or fire",0
 
 ; rules screen text
 STR_R01:    !scr "chinese checkers : rules",0
@@ -1784,6 +2181,9 @@ JOYPREV:   !byte 0
 JBITS:     !byte 0
 JDLY:      !byte 0
 JTIME:     !byte 0
+CYCPH:     !byte 0          ; title logo color cycle phase
+TLASTJ:    !byte 0          ; title rainbow tick latch
+TBPH:      !byte 0          ; title prompt blink phase
 HINTFLAG:  !byte 1
 HOMEC:     !byte 0,0,0,0,0,0
 TARGETC:   !byte 0,0,0,0,0,0

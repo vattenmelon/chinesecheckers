@@ -2,7 +2,7 @@
 
 A complete Chinese Checkers game for the Commodore 64 in 6510 assembly
 (ACME syntax), single source file `main.asm` → `chinesecheckers.prg`
-(~4.7 KB). Fully functional and verified; see README.md for gameplay
+(~5.5 KB). Fully functional and verified; see README.md for gameplay
 features and controls. Session premise: written in the voice of a
 professional 1980s C64 developer. Branding: "(C) 2026 VATTENMELON".
 
@@ -24,9 +24,13 @@ Homebrew.
 The whole game was verified without touching a real keyboard:
 
 ```sh
-x64sc -default -warp -sounddev dummy -limitcycles 60000000 \
-      -keybuf "3sss s " -exitscreenshot out.png chinesecheckers.prg
+x64sc -default -warp -sounddev dummy -limitcycles 70000000 \
+      -keybuf " 3sss s " -exitscreenshot out.png chinesecheckers.prg
 ```
+
+- The title screen comes first and swallows one key (any key or fire
+  dismisses it) — keybuf strings must lead with a throwaway key, hence
+  the leading space above.
 
 - `-keybuf` types PETSCII into the KERNAL buffer, feeding gradually as
   the program drains it — this is why ALL game controls are plain
@@ -72,6 +76,15 @@ x
 
 ## Architecture (main.asm)
 
+- **Title screen**: `TITLESCREEN` runs before the menu (and again after
+  every game — WINNER jumps to MAIN). Big "CHINESE CHECKERS" logo in a
+  2×2-char font: 8 hand-drawn 7×7 letters (`BIGGLY`) pixel-doubled by
+  `BIGFONTINIT` (via `DBLTAB`) into chars 106-137 — the free gap between
+  the normal glyph variants (64-105) and the reverse ones (192+).
+  `PUTBIG` prints them, `TITLECOLOR`/`TCYCTICK` cycle the six peg colors
+  along the letters every 8 jiffies, `TBLINK` blinks the key prompt.
+  `TITLESTAR` draws the whole board one char per hole at (7+r, 7+c)
+  using the phase-0 glyphs (chars 64/85), corners colored per `PCOLORS`.
 - **Board**: 17 rows × 25 cols "doubled-width" hex grid inside a
   $FF-padded 22×32 array at `$4000` (REACH parallel array at `$42C0`,
   BFS queue at `$4600`). Neighbors are (r,c±2) and (r±1,c±1); jumps are
