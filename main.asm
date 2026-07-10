@@ -27,9 +27,13 @@ CH_BALL0 = 64               ; peg glyph, x phase 0 (see CHARSETINIT)
 CH_RING0 = 85               ; ring glyph, x phase 0
 CH_SPC   = $20
 BIGCHAR  = 106              ; 2x2 title font: 8 letters x 4 chars (106-137)
+CH_SOLID = 138              ; title board: solid wood block
+CH_THOLE = 139              ; title board: hole drilled in the wood
+CH_EDGE  = 140              ; title board: 12 hexagon bevel chars (140-151)
 
 ;--- colors --------------------------------------------------------------
 COL_HOLE  = $0B             ; dark grey empty hole
+COL_WOOD  = $09             ; brown: the wooden board on the title screen
 COL_REACH = $01             ; white = legal destination
 COL_TEXT  = $01
 COL_TITLE = $07
@@ -401,12 +405,73 @@ TBLINK:
         jmp SPANCOL
 
 ;==========================================================================
-; TITLESTAR - the board as pin-up: one char per hole (phase-0 glyphs),
-; rings in grey, all six corner triangles filled in their peg colors.
-; hole (r,c) lands at screen (7+r, 7+c) - rows 7-23, cols 7-31.
+; TITLESTAR - the board as pin-up, done up like the real thing: a wooden
+; hexagon (solid brown chars, corners bevelled with the CH_EDGE trios so
+; the slopes read as clean diagonals) whose vertices meet the six star
+; tips, every hole a dark circle drilled into the wood, and all six
+; corner triangles filled with pegs in their colors.  hole (r,c) lands
+; at screen (7+r, 7+c) - rows 7-23; the wood spans cols 6-33.
 ;==========================================================================
 !zone titlestar
 TITLESTAR:
+        lda #0              ; --- the wooden hexagon first ---
+        sta TMPR
+.hrow:  lda TMPR
+        clc
+        adc #7
+        tax
+        lda SCRLO,x
+        sta PTR2
+        lda SCRHI,x
+        sta PTR2+1
+        ldx TMPR
+        lda HEXW,x          ; solid span of this row
+        sta CNT
+        ldy HEXL,x
+.hcol:  lda #CH_SOLID
+        jsr THSET
+        iny
+        dec CNT
+        bne .hcol
+        lda TMPR            ; sloped rows get bevel trios both sides
+        cmp #4
+        bcc .topb
+        cmp #13
+        bcs .botb
+        bcc .hnx            ; middle rows: sides are plumb, no bevel
+.topb:  lda #CH_EDGE
+        bne +
+.botb:  lda #CH_EDGE+6
++       sta T3              ; base of the 6-char bevel set
+        lda #0
+        sta T1
+        ldx TMPR            ; left trio sits 3 cells before the span
+        lda HEXL,x
+        sec
+        sbc #3
+        tay
+.ec:    lda T1
+        clc
+        adc T3
+        jsr THSET
+        iny
+        inc T1
+        lda T1
+        cmp #3
+        bne +
+        ldx TMPR            ; hop across to the right trio
+        lda HEXL,x
+        clc
+        adc HEXW,x
+        tay
++       lda T1
+        cmp #6
+        bcc .ec
+.hnx:   inc TMPR
+        lda TMPR
+        cmp #17
+        bcc .hrow
+        ; --- drill the holes ---
         lda #0
         sta TMPR
 .row:   ldx TMPR
@@ -414,9 +479,9 @@ TITLESTAR:
         sta TMPC
         lda ROWLEN,x
         sta CNT
-.col:   lda #CH_RING0
+.col:   lda #CH_THOLE
         sta CHARV
-        lda #COL_HOLE
+        lda #COL_WOOD
         sta COLV
         jsr TPLOT
         inc TMPC
@@ -477,6 +542,20 @@ TPLOT:
         sta PTR2+1
         lda COLV
         sta (PTR2),y
+        rts
+
+; THSET: put char A in wood color at column Y of the row under PTR2
+!zone thset
+THSET:  sta (PTR2),y
+        lda PTR2+1
+        pha
+        clc
+        adc #$D4            ; color ram shadows the screen
+        sta PTR2+1
+        lda #COL_WOOD
+        sta (PTR2),y
+        pla
+        sta PTR2+1
         rts
 
 ;==========================================================================
@@ -2211,7 +2290,12 @@ CHARSETINIT:
         cmp #4
         bcs +
         jmp .glyph
-+       rts
++       ldx #111            ; 14 title-board chars (see TITLEG)
+.tg:    lda TITLEG,x
+        sta CHSET+CH_SOLID*8,x
+        dex
+        bpl .tg
+        rts
 
 ;==========================================================================
 ; BIGFONTINIT - build the 2x2 title font at chars BIGCHAR..BIGCHAR+31
@@ -2306,6 +2390,12 @@ BIGFONTINIT:
 ROWLEN:   !byte 1,2,3,4,13,12,11,10,9,10,11,12,13,4,3,2,1
 ROWSTART: !byte 12,11,10,9,0,1,2,3,4,3,2,1,0,9,10,11,12
 
+; title hexagon: screen col / width of the solid wood span per board row.
+; sloped rows (0-3, 13-16) also get 3 bevel chars just outside each end,
+; so the diagonal edges run at the star's own 3-cells-per-row pitch.
+HEXL:     !byte 18,15,12,9,6,6,6,6,6,6,6,6,6,9,12,15,18
+HEXW:     !byte 3,9,15,21,27,27,27,27,27,27,27,27,27,21,15,9,3
+
 ; player colors: red yellow green cyan purple orange
 PCOLORS:  !byte $02,$07,$05,$03,$04,$08
 
@@ -2368,6 +2458,25 @@ BIGGLY: !byte $7C,$FE,$C0,$C0,$C0,$FE,$7C,$00   ; c
 
 ; nibble -> byte pixel doubler (%1010 -> %11001100)
 DBLTAB: !for i, 0, 15 { !byte (i&8)*24 + (i&4)*12 + (i&2)*6 + (i&1)*3 }
+
+; title board chars 138-151: solid wood, drilled hole (concentric with
+; the peg glyph), then the hexagon bevels - top-left trio, top-right
+; trio, bottom-left trio, bottom-right trio, each left-to-right.  the
+; diagonals drop 3px per scanline, meeting the solid span dead on.
+TITLEG: !byte $FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF   ; solid wood
+        !byte $FF,$C7,$83,$83,$83,$C7,$FF,$FF   ; drilled hole
+        !byte $00,$00,$00,$00,$00,$00,$03,$1F   ; top-left bevel
+        !byte $00,$00,$00,$01,$0F,$7F,$FF,$FF
+        !byte $00,$07,$3F,$FF,$FF,$FF,$FF,$FF
+        !byte $00,$E0,$FC,$FF,$FF,$FF,$FF,$FF   ; top-right bevel
+        !byte $00,$00,$00,$80,$F0,$FE,$FF,$FF
+        !byte $00,$00,$00,$00,$00,$00,$C0,$F8
+        !byte $FF,$1F,$03,$00,$00,$00,$00,$00   ; bottom-left bevel
+        !byte $FF,$FF,$FF,$7F,$0F,$01,$00,$00
+        !byte $FF,$FF,$FF,$FF,$FF,$FF,$3F,$07
+        !byte $FF,$FF,$FF,$FF,$FF,$FF,$FC,$E0   ; bottom-right bevel
+        !byte $FF,$FF,$FF,$FE,$F0,$80,$00,$00
+        !byte $FF,$F8,$C0,$00,$00,$00,$00,$00
 
 ; hole (r,c) -> screen char col / x phase / char row
 BXCOL:  !for i, 0, 24 { !byte (BOARDX + 7*i) >> 3 }

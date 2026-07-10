@@ -86,8 +86,14 @@ x
   the normal glyph variants (64-105) and the reverse ones (192+).
   `PUTBIG` prints them, `TITLECOLOR`/`TCYCTICK` cycle the six peg colors
   along the letters every 8 jiffies, `TBLINK` blinks the key prompt.
-  `TITLESTAR` draws the whole board one char per hole at (7+r, 7+c)
-  using the phase-0 glyphs (chars 64/85), corners colored per `PCOLORS`.
+  `TITLESTAR` draws the board like the real thing: a solid brown
+  (`COL_WOOD`) wooden hexagon whose vertices meet the star tips
+  (`HEXL`/`HEXW` spans; the diagonal edges are smoothed by four bevel
+  trios), each hole a dark circle drilled into the wood (char 139),
+  corner pegs as phase-0 balls colored per `PCOLORS`, one char per hole
+  at (7+r, 7+c). The 14 extra chars (solid 138, hole 139, bevels
+  140-151, source data `TITLEG`) fill the rest of the 138-191 gap;
+  `CHARSETINIT` copies them in at the end.
 - **Title music**: "Mo Li Hua" (Jasmine Flower, trad. Chinese, all C
   pentatonic) loops on the title screen. `MUSTICK` is a two-voice
   per-jiffy player polled from the title wait loop: voice 1 melody on
