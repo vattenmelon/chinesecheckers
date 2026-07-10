@@ -11,6 +11,9 @@ assembly. 2–6 players, hotseat, full rules enforcement.
   double-size font with the six peg colors cycling through the
   letters, the star board fully set up in all six colors, and a
   blinking key prompt
+- Title music: a two-voice SID arrangement of "Mo Li Hua" (Jasmine
+  Flower), the traditional Chinese folk song — pentatonic melody on a
+  flute-like triangle wave over a plucked bass ostinato
 - Graphical top-down view of the classic star board (121 holes), drawn
   as an equilateral star: a custom charset renders 7×7-pixel pegs on a
   14×12-pixel hex lattice (holes straddle character cells), with

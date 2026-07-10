@@ -232,8 +232,10 @@ TITLESCREEN:
         sta TLASTJ
         lda #$01
         sta TBPH
+        jsr MUSTART
 .wait:  jsr TCYCTICK
         jsr TBLINK
+        jsr MUSTICK
         jsr GETIN
         bne .done
         jsr JOYRAW
@@ -242,7 +244,7 @@ TITLESCREEN:
 .rel:   jsr JOYRAW          ; let go of fire before the menu
         and #$10
         bne .rel
-.done:  rts
+.done:  jmp MUSTOP
 
 ;==========================================================================
 ; PUTBIG - print STRP at TMPROW/TMPCOL in the 2x2 title font
@@ -1918,6 +1920,154 @@ JINGLE:
 
 JNOTES: !byte $21,$2A,$32,$43   ; c e g c
 
+;==========================================================================
+; title music - "mo li hua" (jasmine flower), trad. chinese folk song
+;
+; a two-voice player ticked once per jiffy from the title wait loop.
+; voice 1 carries the tune on triangle (a passable dizi flute), voice 2
+; plucks an open ostinato on a fast-decay pulse (guzheng, if you
+; squint).  tracks are (note,dur) pairs, dur in jiffies, $FF a rest,
+; $FE the loop marker.  every phrase totals 224 jiffies and the bass
+; loop is exactly 224, so the two tracks never drift apart.  the whole
+; thing is c pentatonic, so any overlap is consonant by construction.
+;==========================================================================
+!zone titlemusic
+MUSTART:
+        lda #0
+        sta MPOS
+        sta BPOS
+        lda #1              ; both counters expire on the first tick
+        sta MDUR
+        sta BDUR
+        lda JIFFY
+        sta MLASTJ
+        lda #$28            ; melody: attack 2, decay 8
+        sta $D405
+        lda #$A6            ; sustain 10, release 6 - breathy
+        sta $D406
+        lda #$09            ; bass: instant attack, decay 9
+        sta $D40C
+        lda #$00            ; no sustain - a pluck
+        sta $D40D
+        sta $D409
+        lda #$04            ; bass pulse width 25%
+        sta $D40A
+        rts
+
+MUSTOP:
+        lda #$10            ; drop both gates on the way out
+        sta $D404
+        lda #$40
+        sta $D40B
+        rts
+
+MUSTICK:
+        lda JIFFY
+        cmp MLASTJ
+        bne +
+        rts
++       sta MLASTJ
+
+        ; voice 1 - the tune
+        dec MDUR
+        beq .mnext
+        lda MDUR
+        cmp #3              ; lift the gate early: separates repeats
+        bne .bass
+        lda #$10
+        sta $D404
+        bne .bass           ; always
+.mnext: ldx MPOS
+        lda MELODY,x
+        cmp #$FE
+        bne +
+        ldx #0              ; loop marker - da capo
+        lda MELODY
++       cmp #$FF
+        beq .mrest
+        tay
+        lda NOTEL,y
+        sta $D400
+        lda NOTEH,y
+        sta $D401
+        lda #$11            ; retrigger triangle
+        sta $D404
+        bne .mdur           ; always
+.mrest: lda #$10
+        sta $D404
+.mdur:  lda MELODY+1,x
+        sta MDUR
+        inx
+        inx
+        stx MPOS
+
+        ; voice 2 - the pluck
+.bass:  dec BDUR
+        beq .bnext
+        rts
+.bnext: ldx BPOS
+        lda BASSTRK,x
+        cmp #$FE
+        bne +
+        ldx #0
+        lda BASSTRK
++       tay                 ; no rests down here
+        lda NOTEL,y
+        sta $D407
+        lda NOTEH,y
+        sta $D408
+        lda #$40            ; retrigger the pluck
+        sta $D40B
+        lda #$41
+        sta $D40B
+        lda BASSTRK+1,x
+        sta BDUR
+        inx
+        inx
+        stx BPOS
+        rts
+
+; the pentatonic pitch table (pal clock)
+NG2 = 0
+NA2 = 1
+NC3 = 2
+NG3 = 3
+NA3 = 4
+NC4 = 5
+ND4 = 6
+NE4 = 7
+NG4 = 8
+NA4 = 9
+NC5 = 10
+REST = $FF
+
+NOTEL:  !byte $85,$51,$B3,$0A,$A2,$67,$89,$ED,$13,$45,$CE
+NOTEH:  !byte $06,$07,$08,$0D,$0E,$11,$13,$15,$1A,$1D,$22
+
+MELODY:
+        ; hao yi duo mei li de mo li hua  (x2)
+        !byte NE4,14, NE4,14, NG4,28
+        !byte NA4,14, NC5,14, NC5,14, NA4,14
+        !byte NG4,14, NG4,14, NA4,14, NG4,14
+        !byte NE4,42, REST,14
+        !byte NE4,14, NE4,14, NG4,28
+        !byte NA4,14, NC5,14, NC5,14, NA4,14
+        !byte NG4,14, NG4,14, NA4,14, NG4,14
+        !byte NE4,42, REST,14
+        ; man yuan hua cao xiang ye xiang bu guo ta
+        !byte NG4,28, NG4,14, NG4,14, NE4,28, NG4,28
+        !byte NA4,14, NA4,14, NG4,56, REST,28
+        !byte NE4,28, ND4,14, NE4,14, NG4,28, NE4,14, ND4,14
+        !byte NC4,28, ND4,28, NC4,42, REST,14
+        ; the low closing line
+        !byte NG3,28, NA3,28, NC4,28, ND4,14, NE4,14
+        !byte ND4,28, NC4,70, REST,14
+        !byte $FE
+
+BASSTRK:
+        !byte NC3,56, NG2,56, NA2,56, NG2,56
+        !byte $FE
+
 ; WAITFR: wait A frames (jiffy clock)
 !zone waitfr
 WAITFR:
@@ -2323,6 +2473,11 @@ JTIME:     !byte 0
 CYCPH:     !byte 0          ; title logo color cycle phase
 TLASTJ:    !byte 0          ; title rainbow tick latch
 TBPH:      !byte 0          ; title prompt blink phase
+MLASTJ:    !byte 0          ; title music jiffy latch
+MPOS:      !byte 0          ; melody track position
+MDUR:      !byte 0          ; melody jiffies left on this note
+BPOS:      !byte 0          ; bass track position
+BDUR:      !byte 0          ; bass jiffies left on this note
 HINTFLAG:  !byte 1
 TIMERSEC:  !byte 0          ; seconds per move, 0 = no timer
 TCOUNT:    !byte 0          ; seconds left this turn

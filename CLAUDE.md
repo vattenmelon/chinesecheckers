@@ -88,6 +88,17 @@ x
   along the letters every 8 jiffies, `TBLINK` blinks the key prompt.
   `TITLESTAR` draws the whole board one char per hole at (7+r, 7+c)
   using the phase-0 glyphs (chars 64/85), corners colored per `PCOLORS`.
+- **Title music**: "Mo Li Hua" (Jasmine Flower, trad. Chinese, all C
+  pentatonic) loops on the title screen. `MUSTICK` is a two-voice
+  per-jiffy player polled from the title wait loop: voice 1 melody on
+  triangle, voice 2 plucked bass ostinato on pulse. `MELODY`/`BASSTRK`
+  are (note-index, duration-in-jiffies) pairs indexing `NOTEL`/`NOTEH`
+  ($FF = rest, $FE = loop); every melody phrase and the whole bass loop
+  total 224 jiffies, so the voices never drift. Durations must be ≥4
+  (the gate drops when 3 jiffies remain, for articulation). `MUSTART`
+  arms it, `MUSTOP` silences both voices before the menu — the in-game
+  beeps reuse voice 1 freely after that. Verify by ear with
+  `-sounddev wav` (no `-warp`).
 - **Board**: 17 rows × 25 cols "doubled-width" hex grid inside a
   $FF-padded 22×32 array at `$4000` (REACH parallel array at `$42C0`,
   BFS queue at `$4600`). Neighbors are (r,c±2) and (r±1,c±1); jumps are
