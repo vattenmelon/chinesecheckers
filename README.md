@@ -50,7 +50,7 @@ assembly. 2–6 players, hotseat, full rules enforcement.
 
 | Input          | Action                       |
 |----------------|------------------------------|
-| Joystick port 2 / `W A S D` / cursor keys | Move the cursor |
+| Joystick (either port) / `W A S D` / cursor keys | Move the cursor |
 | Fire / `SPACE` | Select piece / confirm move  |
 | `Q`            | Cancel selection             |
 | `F1`           | Pause and show the rules     |
@@ -91,10 +91,12 @@ Load on real hardware or any emulator: `LOAD "*",8,1` then `RUN`.
 - The title logo font is generated at startup too: eight hand-drawn
   7×7 letters are pixel-doubled into 14×14 glyphs (four chars each),
   filling the free chars between the normal and reverse glyph sets
-- Joystick port 2 is read at `$DC00` with all column selects released
-  (IRQs briefly masked) so the KERNAL keyboard scan can never bleed
-  phantom input into the port; fire is edge-triggered, directions
-  auto-repeat via the jiffy clock
+- Both joystick ports work: `$DC00` (port 2) and `$DC01` (port 1) are
+  ANDed together — the lines are active low, so a press on either stick
+  wins. All column selects are released first (IRQs briefly masked) so
+  the KERNAL keyboard scan can never bleed phantom input into either
+  port; fire is edge-triggered, directions auto-repeat via the jiffy
+  clock
 - The demo AI is a one-instruction-set-sized greedy: every piece's
   reachable holes are scored by distance gained toward the target
   corner tip, best gain wins, ties settled by an 8-bit LFSR so no two

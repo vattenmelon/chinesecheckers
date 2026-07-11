@@ -656,18 +656,24 @@ KEYHI:  !byte >(DOUP-1),>(DOUP-1),>(DODOWN-1),>(DODOWN-1)
         !byte >(ACTION-1),>(CANCEL-1),>(HELPSCREEN-1),>(TOGGLEHINT-1)
 
 ;==========================================================================
-; joystick port 2
+; joystick - both control ports
 ;==========================================================================
 ; JOYRAW: A = active-high joystick bits (1=up 2=down 4=left 8=right 16=fire)
+; ports 1 and 2 are merged: lines are active low, so ANDing the two CIA
+; ports means a press on either stick pulls the bit down. releasing every
+; column select first (with irqs masked) keeps the kernal keyboard scan
+; from bleeding into either port - port 1 shares the matrix rows, so this
+; matters twice as much there.
 !zone joyraw
 JOYRAW:
 !ifdef TESTJOY {
-        lda $02             ; test shim: fake port in zero page
+        lda $02             ; test shim: fake (merged) port in zero page
 } else {
-        sei                 ; keep the kernal key scan off the port
+        sei                 ; keep the kernal key scan off the ports
         lda #$FF
         sta $DC00           ; release all column selects
-        lda $DC00
+        lda $DC00           ; port 2
+        and $DC01           ; port 1 (active low - AND merges the sticks)
         cli
 }
         and #$1F
@@ -2787,7 +2793,7 @@ STR_CRED:   !scr "(c) 2026 vattenmelon",0
 STR_ASK:    !scr "how many players? (2-6)",0
 STR_ASK2:   !scr "move timer? 0=off 1=10s 3=30s 6=60s",0
 STR_TIMEUP: !scr "time up!",0
-STR_HLP1:   !scr "joy2/wasd  : move cursor",0
+STR_HLP1:   !scr "stick/wasd : move cursor",0
 STR_HLP2:   !scr "fire/space : select + move",0
 STR_HLP3:   !scr "q          : cancel pick",0
 STR_GOAL:   !scr "first to fill the far corner wins",0

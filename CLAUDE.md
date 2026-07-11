@@ -169,10 +169,15 @@ x
   REDRAWGAME resyncs `TJLAST` so the F1 pause stops the clock.
   Low-byte jiffy math is safe because KEYLOOP polls far more often
   than every 4.2 s.
-- **Input**: KERNAL GETIN for keys; joystick port 2 polled at $DC00
-  when no key pending (IRQs masked + port forced high to avoid keyboard
-  scan bleed). Fire is edge-triggered; directions auto-repeat (12 then
-  4 jiffies); diagonal pushes map to true hex diagonals with
+- **Input**: KERNAL GETIN for keys; both joystick ports polled when no
+  key pending — `JOYRAW` ANDs $DC00 (port 2) with $DC01 (port 1); lines
+  are active low so either stick wins (IRQs masked + column selects
+  released so the keyboard scan can't bleed into either port). The
+  reverse bleed is hardware-inherent: a stick held in port 1 makes the
+  KERNAL scan see phantom keys (up='1', down='←', right='2',
+  fire=shifted space $A0) — all ignored by KEYTAB, so never map those
+  as in-game keys. Fire is edge-triggered; directions auto-repeat (12
+  then 4 jiffies); diagonal pushes map to true hex diagonals with
   nearest-hole fallback.
 - **Corner tables**: `CORNERS` = 6 corners × 10 (r,c) pairs; corner i's
   target is (i+3) mod 6; `ASSIGN` maps player count 2-6 to corners.
