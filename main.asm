@@ -74,6 +74,11 @@ BOARD = $4000               ; 704 bytes (+slop)
 REACH = $42C0               ; 704 bytes (+slop), parallel to BOARD
 QR    = $4600               ; BFS queue rows
 QC    = $4680               ; BFS queue cols
+HOMES = $4700               ; 704 bytes, parallel to BOARD: 0=nobody's
+                            ; start corner, 1-6=that player starts here
+                            ; (empty start holes draw rings in the
+                            ; owner's color).  BOARD+$700, page-aligned,
+                            ; so GETHOME is GETCELL plus a high-byte add
 
 ;==========================================================================
 ; macros
@@ -1526,6 +1531,26 @@ GETCELL:
         lda (PTR),y
         rts
 
+; GETHOME: same but for the start-corner owner array (HOMES is a page
+; multiple above BOARD, so the row tables serve with a high-byte bump)
+!zone gethome
+GETHOME:
+        ldx TMPR
+        inx
+        inx
+        lda BROWLO,x
+        sta PTR
+        lda BROWHI,x
+        clc
+        adc #>(HOMES-BOARD)
+        sta PTR+1
+        lda TMPC
+        clc
+        adc #4
+        tay
+        lda (PTR),y
+        rts
+
 ; GETREACH: same but for the reach array
 !zone getreach
 GETREACH:
@@ -1738,6 +1763,12 @@ INITGAME:
         sta BOARD+448,x
         inx
         bne .f1
+        lda #0              ; nobody owns any corner yet
+.f2:    sta HOMES,x
+        sta HOMES+256,x
+        sta HOMES+448,x
+        inx
+        bne .f2
         jsr CLRREACH
         ; punch out the star of holes
         lda #0
@@ -1800,6 +1831,11 @@ INITGAME:
         lda CORNERS+1,x
         sta TMPC
         jsr GETCELL
+        lda PLIDX
+        clc
+        adc #1
+        sta (PTR),y
+        jsr GETHOME         ; claim the hole as this player's start
         lda PLIDX
         clc
         adc #1
@@ -1868,8 +1904,13 @@ DRAWCELL:
         bne .plain
         lda HINTFLAG        ; hints may be toggled off with f3
         bne .rdest
-.plain: lda #COL_HOLE
-        sta COLV
+.plain: jsr GETHOME         ; a start hole rings in its owner's color
+        beq .grey
+        tax
+        lda PCOLORS-1,x
+        bne .ring           ; always: no peg color is 0
+.grey:  lda #COL_HOLE
+.ring:  sta COLV
         lda #21
         sta CHARV
         jmp .plot

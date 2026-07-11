@@ -142,7 +142,10 @@ x
   clock forced off, hints forced on for the show.
 - **Board**: 17 rows × 25 cols "doubled-width" hex grid inside a
   $FF-padded 22×32 array at `$4000` (REACH parallel array at `$42C0`,
-  BFS queue at `$4600`). Neighbors are (r,c±2) and (r±1,c±1); jumps are
+  BFS queue at `$4600`, HOMES parallel array at `$4700` = start-corner
+  owner 0-6 per cell, stamped by INITGAME so DRAWCELL rings empty start
+  holes in the owner's color via `GETHOME`; hint rings override).
+  Neighbors are (r,c±2) and (r±1,c±1); jumps are
   double that. Padding makes all out-of-bounds arithmetic land on $FF
   cells — no explicit bounds checks anywhere.
 - **Legal moves**: `COMPREACH` = BFS flood fill of the jump graph
