@@ -27,9 +27,13 @@ CH_BALL0 = 64               ; peg glyph, x phase 0 (see CHARSETINIT)
 CH_RING0 = 85               ; ring glyph, x phase 0
 CH_SPC   = $20
 BIGCHAR  = 106              ; 2x2 title font: 8 letters x 4 chars (106-137)
-CH_SOLID = 138              ; title board: solid wood block
-CH_THOLE = 139              ; title board: hole drilled in the wood
-CH_EDGE  = 140              ; title board: 12 hexagon bevel chars (140-151)
+CH_SOLID = 138              ; title board: 5 wood shades, sunlit to deep
+                            ; shade (138-142); each drilled hole char sits
+                            ; 5 above its wood (143-147)
+CH_TBALL = 148              ; title board marbles: on brown wood, orange
+CH_TBALLO= 149              ; marble ($d023 body), on the sunlit tip (+2),
+                            ; on the shaded tip (+3)
+CH_EDGE  = 152              ; title board: 12 hexagon bevel chars (152-163)
 
 ;--- colors --------------------------------------------------------------
 COL_HOLE  = $0B             ; dark grey empty hole
@@ -39,6 +43,9 @@ COL_TEXT  = $01
 COL_TITLE = $07
 COL_HELP  = $0F
 COL_BAD   = $0A
+COL_TDIM  = $06             ; prompt blink, dim phase (title runs multicolor:
+                            ; color ram 8-15 flips a cell to chunky pixels,
+                            ; so title text must stick to colors 0-7)
 
 ;--- screen layout -------------------------------------------------------
 ; the board sits on a 7px-horizontal / 12px-vertical lattice so the star
@@ -130,6 +137,9 @@ MAIN:
         jsr CLS
         jsr TITLESCREEN
 MENU:   jsr CLS
+        lda $D016           ; the title runs multicolor - back to hires
+        and #$EF
+        sta $D016
 
         +PUTS STR_TITLE, 3, 12
         lda #3
@@ -206,6 +216,13 @@ MENU:   jsr CLS
 ;==========================================================================
 !zone titlescreen
 TITLESCREEN:
+        lda $D016           ; the title goes multicolor for the board photo:
+        ora #$10            ; bits 01 = brown wood, 10 = orange (warm light),
+        sta $D016           ; 11 = color ram (marbles / the wood's grain)
+        lda #COL_WOOD
+        sta $D022
+        lda #$08            ; orange: hole rims, marble glints, lit grain
+        sta $D023
         lda #<BT_LINE1
         sta STRP
         lda #>BT_LINE1
@@ -231,7 +248,7 @@ TITLESCREEN:
         +PUTS STR_TCODE, 6, 26
         lda #6
         sta TMPROW
-        lda #COL_HELP
+        lda #COL_TEXT       ; COL_HELP is >= 8: multicolor mush on the title
         jsr COLROW
         jsr TITLESTAR
         +PUTS STR_PRESS, 24, 10
@@ -363,7 +380,7 @@ TITLECOLOR:
         sta PTR2+1
         ldy #0
 .lt:    ldx CIDX
-        lda PCOLORS,x
+        lda TPCOLS,x        ; hires-safe cycle: orange would go multicolor
         sta COLV
         inx
         cpx #6
@@ -422,7 +439,7 @@ TBLINK:
         ldx #COL_TEXT
         cmp #0
         bne +
-        ldx #COL_HOLE
+        ldx #COL_TDIM
 +       lda #24
         sta TMPROW
         lda #10
@@ -433,12 +450,17 @@ TBLINK:
         jmp SPANCOL
 
 ;==========================================================================
-; TITLESTAR - the board as pin-up, done up like the real thing: a wooden
-; hexagon (solid brown chars, corners bevelled with the CH_EDGE trios so
+; TITLESTAR - the board as pin-up, done up like a photograph: a wooden
+; hexagon in multicolor chars (corners bevelled with the CH_EDGE trios so
 ; the slopes read as clean diagonals) whose vertices meet the six star
-; tips, every hole a dark circle drilled into the wood, and all six
-; corner triangles filled with pegs in their colors.  hole (r,c) lands
-; at screen (7+r, 7+c) - rows 7-23; the wood spans cols 6-33.
+; tips.  the wood is a brown/color-ram checker; WBANDC runs the second
+; color yellow -> red -> black down the rows, so light falls from above.
+; every hole is a dark circle drilled into the wood with an orange glint
+; on its far rim, and the corner triangles hold round marbles - body in
+; the player color (color ram), warm highlight, contact shadow.  orange
+; has no color-ram slot below 8, so its marble is a second char that
+; takes its body from $d023 and a white glint from color ram instead.
+; hole (r,c) lands at screen (7+r, 7+c) - rows 7-23; wood cols 6-33.
 ;==========================================================================
 !zone titlestar
 TITLESTAR:
@@ -456,7 +478,8 @@ TITLESTAR:
         lda HEXW,x          ; solid span of this row
         sta CNT
         ldy HEXL,x
-.hcol:  lda #CH_SOLID
+.hcol:  ldx TMPR
+        lda ROWWCH,x        ; light grain up top, dense weave in the shade
         jsr THSET
         iny
         dec CNT
@@ -498,18 +521,22 @@ TITLESTAR:
 .hnx:   inc TMPR
         lda TMPR
         cmp #17
-        bcc .hrow
+        bcs +
+        jmp .hrow
         ; --- drill the holes ---
-        lda #0
++       lda #0
         sta TMPR
 .row:   ldx TMPR
         lda ROWSTART,x
         sta TMPC
         lda ROWLEN,x
         sta CNT
-.col:   lda #CH_THOLE
+.col:   ldx TMPR
+        lda ROWWCH,x        ; the hole char sits 5 above its wood char,
+        clc                 ; so the shading runs right past the holes
+        adc #5
         sta CHARV
-        lda #COL_WOOD
+        lda #$08            ; color ram 8+ = multicolor (no 11 pixels here)
         sta COLV
         jsr TPLOT
         inc TMPC
@@ -520,13 +547,24 @@ TITLESTAR:
         lda TMPR
         cmp #17
         bcc .row
-        ; drop ten pegs into every corner
+        ; drop ten marbles into every corner
         lda #0
         sta PLIDX
         sta CIDX
 .cn:    ldx PLIDX
         lda PCOLORS,x
-        sta COLV
+        cmp #$08            ; orange: body from $d023, white glint ($09)
+        bne .pcol
+        lda #CH_TBALLO
+        sta CHARV
+        lda #$09
+        bne .cset
+.pcol:  ora #$08            ; bit 3 flips the cell multicolor
+        pha
+        lda BCHTAB,x        ; x is still the corner: the top and bottom
+        sta CHARV           ; tips get marbles matching their lighting
+        pla
+.cset:  sta COLV
         lda #10
         sta CNT2
 .pg:    ldx CIDX
@@ -534,8 +572,6 @@ TITLESTAR:
         sta TMPR
         lda CORNERS+1,x
         sta TMPC
-        lda #CH_BALL0
-        sta CHARV
         jsr TPLOT
         inc CIDX
         inc CIDX
@@ -572,7 +608,8 @@ TPLOT:
         sta (PTR2),y
         rts
 
-; THSET: put char A in wood color at column Y of the row under PTR2
+; THSET: put char A at column Y of the row under PTR2.  wood cells have
+; no color-ram pixels; 8 just flips the cell multicolor.
 !zone thset
 THSET:  sta (PTR2),y
         lda PTR2+1
@@ -580,7 +617,7 @@ THSET:  sta (PTR2),y
         clc
         adc #$D4            ; color ram shadows the screen
         sta PTR2+1
-        lda #COL_WOOD
+        lda #$08
         sta (PTR2),y
         pla
         sta PTR2+1
@@ -1101,6 +1138,9 @@ WINNER:
 DEMO:
         ldx #$FF            ; we jumped out of TITLESCREEN - tidy up
         txs
+        lda $D016           ; the title runs multicolor - back to hires
+        and #$EF
+        sta $D016
         lda JIFFY           ; seed the noise maker (never zero)
         bne +
         lda #$A5
@@ -2588,11 +2628,12 @@ CHARSETINIT:
         cmp #4
         bcs +
         jmp .glyph
-+       ldx #111            ; 14 title-board chars (see TITLEG)
-.tg:    lda TITLEG,x
++       ldx #0              ; 26 title-board chars = 208 bytes (TITLEG) -
+.tg:    lda TITLEG,x        ; too many for a bpl countdown, so count up
         sta CHSET+CH_SOLID*8,x
-        dex
-        bpl .tg
+        inx
+        cpx #208
+        bne .tg
         rts
 
 ;==========================================================================
@@ -2697,6 +2738,11 @@ HEXW:     !byte 3,9,15,21,27,27,27,27,27,27,27,27,27,21,15,9,3
 ; player colors: red yellow green cyan purple orange
 PCOLORS:  !byte $02,$07,$05,$03,$04,$08
 
+; the logo's color cycle: the peg colors, except orange - the title runs
+; multicolor and color ram 8-15 would turn a text cell to mush, so the
+; sixth slot goes blue
+TPCOLS:   !byte $02,$07,$05,$03,$04,$06
+
 ; corner -> player assignment per player count (rows: 2,3,4,5,6 players)
 ASSIGN:   !byte 0,3,0,0,0,0
           !byte 0,2,4,0,0,0
@@ -2763,24 +2809,56 @@ BIGGLY: !byte $7C,$FE,$C0,$C0,$C0,$FE,$7C,$00   ; c
 ; nibble -> byte pixel doubler (%1010 -> %11001100)
 DBLTAB: !for i, 0, 15 { !byte (i&8)*24 + (i&4)*12 + (i&2)*6 + (i&1)*3 }
 
-; title board chars 138-151: solid wood, drilled hole (concentric with
-; the peg glyph), then the hexagon bevels - top-left trio, top-right
-; trio, bottom-left trio, bottom-right trio, each left-to-right.  the
-; diagonals drop 3px per scanline, meeting the solid span dead on.
-TITLEG: !byte $FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF   ; solid wood
-        !byte $FF,$C7,$83,$83,$83,$C7,$FF,$FF   ; drilled hole
-        !byte $00,$00,$00,$00,$00,$00,$03,$1F   ; top-left bevel
-        !byte $00,$00,$00,$01,$0F,$7F,$FF,$FF
-        !byte $00,$07,$3F,$FF,$FF,$FF,$FF,$FF
-        !byte $00,$E0,$FC,$FF,$FF,$FF,$FF,$FF   ; top-right bevel
-        !byte $00,$00,$00,$80,$F0,$FE,$FF,$FF
-        !byte $00,$00,$00,$00,$00,$00,$C0,$F8
-        !byte $FF,$1F,$03,$00,$00,$00,$00,$00   ; bottom-left bevel
-        !byte $FF,$FF,$FF,$7F,$0F,$01,$00,$00
-        !byte $FF,$FF,$FF,$FF,$FF,$FF,$3F,$07
-        !byte $FF,$FF,$FF,$FF,$FF,$FF,$FC,$E0   ; bottom-right bevel
-        !byte $FF,$FF,$FF,$FE,$F0,$80,$00,$00
-        !byte $FF,$F8,$C0,$00,$00,$00,$00,$00
+; title board chars 138-163, all multicolor (bit pairs: 00 background,
+; 01 brown wood, 10 orange, 11 color ram).  five wood shades run the
+; board top-lit like a photograph - solid orange sun up top, blending
+; through brown (with sparse orange grain flecks) down into near-black
+; shade; orange -> brown -> black is a luminance ramp, so the checker
+; blends read smooth.  a drilled hole is punched into each shade (dark
+; pit, orange glint on the far rim).  then the marbles - round, a warm
+; highlight, a contact shadow - and the hexagon bevels: top-left trio,
+; top-right trio (lit fill), bottom-left trio, bottom-right trio (shade
+; fill), each left-to-right, diagonals dropping 3px per scanline.
+TITLEG: !byte $AA,$AA,$AA,$AA,$AA,$AA,$AA,$AA   ; wood: sunlit top (orange)
+        !byte $99,$66,$99,$66,$99,$66,$99,$66   ; wood: orange/brown blend
+        !byte $55,$55,$55,$55,$55,$55,$55,$55   ; wood: satin brown
+        !byte $44,$11,$44,$11,$44,$11,$44,$11   ; wood: brown/black blend
+        !byte $40,$01,$04,$10,$40,$01,$04,$10   ; wood: deep shade
+        !byte $AA,$AA,$82,$82,$82,$AA,$AA,$AA   ; holes in the above
+        !byte $99,$66,$81,$42,$81,$6A,$99,$66
+        !byte $55,$55,$41,$41,$41,$69,$55,$55
+        !byte $44,$11,$40,$01,$40,$29,$44,$11
+        !byte $40,$01,$00,$00,$40,$29,$04,$10
+        !byte $7D,$EF,$EF,$FF,$FF,$FF,$7D,$41   ; marble: body=color ram
+        !byte $69,$BA,$BA,$AA,$AA,$AA,$69,$41   ; orange marble, white glint
+        !byte $BD,$EF,$EF,$FF,$FF,$FF,$BD,$42   ; marble on the sunlit tip
+        !byte $7C,$EF,$EF,$FF,$FF,$FF,$7C,$01   ; marble on the shaded tip
+        !byte $00,$00,$00,$00,$00,$00,$02,$2A   ; top-left bevel (lit)
+        !byte $00,$00,$00,$02,$0A,$AA,$AA,$AA
+        !byte $00,$0A,$2A,$AA,$AA,$AA,$AA,$AA
+        !byte $00,$A0,$A8,$AA,$AA,$AA,$AA,$AA   ; top-right bevel
+        !byte $00,$00,$00,$80,$A0,$AA,$AA,$AA
+        !byte $00,$00,$00,$00,$00,$00,$80,$A8
+        !byte $44,$11,$00,$00,$00,$00,$00,$00   ; bottom-left bevel (shade)
+        !byte $44,$11,$44,$11,$04,$01,$00,$00
+        !byte $44,$11,$44,$11,$44,$11,$04,$01
+        !byte $44,$11,$44,$11,$44,$11,$44,$10   ; bottom-right bevel
+        !byte $44,$11,$44,$11,$40,$00,$00,$00
+        !byte $44,$10,$40,$00,$00,$00,$00,$00
+
+; which wood shade each star row wears: sunlit at the top, shade only
+; brushing the bottom edge, dither blends between
+ROWWCH: !byte CH_SOLID,CH_SOLID
+        !byte CH_SOLID+1,CH_SOLID+1,CH_SOLID+1
+        !byte CH_SOLID+2,CH_SOLID+2,CH_SOLID+2,CH_SOLID+2
+        !byte CH_SOLID+2,CH_SOLID+2,CH_SOLID+2,CH_SOLID+2
+        !byte CH_SOLID+3,CH_SOLID+3,CH_SOLID+3
+        !byte CH_SOLID+4
+
+; marble char per corner: the top tip (0) sits in the sun, the bottom
+; tip (3) in the shade, the rest on plain brown
+BCHTAB: !byte CH_TBALL+2,CH_TBALL,CH_TBALL
+        !byte CH_TBALL+3,CH_TBALL,CH_TBALL
 
 ; hole (r,c) -> screen char col / x phase / char row
 BXCOL:  !for i, 0, 24 { !byte (BOARDX + 7*i) >> 3 }

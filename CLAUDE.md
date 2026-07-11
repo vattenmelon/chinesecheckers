@@ -90,16 +90,30 @@ x
   2×2-char font: 8 hand-drawn 7×7 letters (`BIGGLY`) pixel-doubled by
   `BIGFONTINIT` (via `DBLTAB`) into chars 106-137 — the free gap between
   the normal glyph variants (64-105) and the reverse ones (192+).
-  `PUTBIG` prints them, `TITLECOLOR`/`TCYCTICK` cycle the six peg colors
-  along the letters every 8 jiffies, `TBLINK` blinks the key prompt.
-  `TITLESTAR` draws the board like the real thing: a solid brown
-  (`COL_WOOD`) wooden hexagon whose vertices meet the star tips
-  (`HEXL`/`HEXW` spans; the diagonal edges are smoothed by four bevel
-  trios), each hole a dark circle drilled into the wood (char 139),
-  corner pegs as phase-0 balls colored per `PCOLORS`, one char per hole
-  at (7+r, 7+c). The 14 extra chars (solid 138, hole 139, bevels
-  140-151, source data `TITLEG`) fill the rest of the 138-191 gap;
-  `CHARSETINIT` copies them in at the end.
+  `PUTBIG` prints them, `TITLECOLOR`/`TCYCTICK` cycle colors along the
+  letters every 8 jiffies, `TBLINK` blinks the key prompt.
+  The title (only) runs in **multicolor char mode**: TITLESCREEN sets
+  $D016 bit 4 with $D022=brown, $D023=orange; MENU and DEMO clear it on
+  the way out. Cells with color RAM 8-15 render multicolor (bit pairs:
+  00 bg, 01 brown, 10 orange, 11 color ram), cells 0-7 stay hires — so
+  all title text must use colors <8 (`TPCOLS` swaps the logo cycle's
+  orange for blue; the prompt blinks white/`COL_TDIM`).
+  `TITLESTAR` draws the board like a photograph: a wooden hexagon whose
+  vertices meet the star tips (`HEXL`/`HEXW` spans; diagonal edges
+  smoothed by four bevel trios, filled lit up top / shaded below),
+  top-lit via five wood shades — solid orange → orange/brown checker →
+  satin brown → brown/black checker → near-black (`ROWWCH` maps star
+  row → wood char; orange→brown→black is a luminance ramp, so the
+  checkers read as smooth blends). Each hole is a dark pit with an
+  orange glint on its far rim (hole char = wood char + 5). Marbles are
+  round with a warm highlight and contact shadow, body from color RAM
+  (`$08|color`); orange has no multicolor slot below 8, so its marble
+  (`CH_TBALLO`) takes its body from $D023 with a white glint, and the
+  top/bottom tip corners get surround-matched marble variants
+  (`BCHTAB`). One char per hole at (7+r, 7+c). The 26 chars (woods
+  138-142, holes 143-147, marbles 148-151, bevels 152-163; `TITLEG`
+  holds the pair maps) sit in the 138-191 gap; `CHARSETINIT` copies
+  them in at the end.
 - **Title music**: "Mo Li Hua" (Jasmine Flower, trad. Chinese, all C
   pentatonic) loops on the title screen. `MUSTICK` is a two-voice
   per-jiffy player polled from the title wait loop: voice 1 melody on

@@ -8,8 +8,11 @@ assembly. 2–6 players, hotseat, full rules enforcement.
 ## Features
 
 - Animated title screen: a big "CHINESE CHECKERS" logo in a custom
-  double-size font with the six peg colors cycling through the
-  letters, the star board fully set up in all six colors, and a
+  double-size font with cycling colors over a photographic rendition
+  of the board — the screen flips to multicolor mode for a top-lit
+  wooden hexagon that fades from sunlit orange down to shadow, every
+  hole a drilled pit with light catching its far rim, and all sixty
+  marbles in place with highlights and contact shadows — plus a
   blinking key prompt
 - Title music: a two-voice SID arrangement of "Mo Li Hua" (Jasmine
   Flower), the traditional Chinese folk song — pentatonic melody on a
