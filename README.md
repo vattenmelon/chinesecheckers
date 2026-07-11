@@ -69,6 +69,7 @@ Requires [ACME](https://sourceforge.net/projects/acme-crossass/) 0.97+:
 
 ```sh
 make            # produces chinesecheckers.prg
+make d64        # produces chinesecheckers.d64 (needs c1541 from VICE)
 make run        # build and launch in VICE (x64sc)
 ```
 

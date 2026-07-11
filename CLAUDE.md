@@ -10,6 +10,7 @@ professional 1980s C64 developer. Branding: "(C) 2026 VATTENMELON".
 
 ```sh
 make                # acme main.asm -> chinesecheckers.prg
+make d64            # c1541 -> chinesecheckers.d64 (bootable disk image)
 make run            # launch in VICE (x64sc)
 acme -l symbols.txt main.asm            # dump label addresses
 acme -DTESTJOY=1 --outfile testjoy.prg --format cbm main.asm
