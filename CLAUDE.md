@@ -2,7 +2,7 @@
 
 A complete Chinese Checkers game for the Commodore 64 in 6510 assembly
 (ACME syntax), single source file `main.asm` → `chinesecheckers.prg`
-(~5.8 KB). Fully functional and verified; see README.md for gameplay
+(~7.9 KB). Fully functional and verified; see README.md for gameplay
 features and controls. Session premise: written in the voice of a
 professional 1980s C64 developer. Branding: "(C) 2026 VATTENMELON".
 
@@ -26,7 +26,7 @@ The whole game was verified without touching a real keyboard:
 
 ```sh
 x64sc -default -warp -sounddev dummy -limitcycles 70000000 \
-      -keybuf " 3 sss s " -exitscreenshot out.png chinesecheckers.prg
+      -keybuf " 33 sss s " -exitscreenshot out.png chinesecheckers.prg
 ```
 
 - The title screen comes first and swallows one key (any key or fire
@@ -37,9 +37,13 @@ x64sc -default -warp -sounddev dummy -limitcycles 70000000 \
   scripted runs never trip it; to test the demo itself, run with NO
   keybuf. Boot+autostart is ~20M cycles, so the demo begins ~30M in.
   Any key/joystick input during the demo exits to the menu.
-- The menu asks two questions: player count (`2`-`6`), then move timer
-  (`0`/space/return = off, `1`=10s, `3`=30s, `6`=60s) — keybuf strings
-  need one key for each (the second space above picks timer off).
+- The menu asks three questions: player count (`2`-`6`), human count
+  (`1` up to the player count — the rest are computer seats), then
+  move timer (`0`/space/return = off, `1`=10s, `3`=30s, `6`=60s) —
+  keybuf strings need one key for each (above: 3 players, all human,
+  space = timer off). Watch for stray keys between the timer answer
+  and the move keys: an extra space selects the top-tip piece, which
+  is stuck at game start, and the next move attempt beeps ILLEGAL.
 
 - `-keybuf` types PETSCII into the KERNAL buffer, feeding gradually as
   the program drains it — this is why ALL game controls are plain
@@ -131,15 +135,38 @@ x
   count drawn from `DEMONP` (2/3/4/6) via `RND` (8-bit LFSR, taps $1D,
   jiffy-seeded). Each turn `DEMOAI` scans every own piece, runs
   COMPREACH, and scores each reachable hole with `DIST` = 2·|Δr|+|Δc|
-  to the target corner tip (`TIPR`/`TIPC`); score kept unsigned via a
-  +100 offset (real range 44-156, `BSCORE`=0 means stuck → pass).
-  Strictly better wins, dead heats flip an LFSR coin, so no two demos
-  match. Moves are staged like a human turn: select + reach rings, a
+  toward the turn's goal, picked once by `FINDDEEP`: the deepest OPEN
+  hole of the target corner (lowest `TIPDIST` = same metric to the
+  corner tip, `TIPR`/`TIPC`), falling back to the plain tip pull while
+  the corner has no open hole (early game, enemy still seated). A peg
+  already parked in the corner at least as deep as the goal scores
+  SDIST 0 and is skipped — never disturbed. This goal-hole aiming is
+  load-bearing: a bare tip pull was an endgame trap on the SIDE
+  corners, where tip-row cells outside the corner measure nearer the
+  tip than the corner's own pocket cells, so the last peg orbited the
+  tip row forever instead of walking around into the one free hole
+  (seen as "the AI repeats the same move and refuses to win").
+  Score kept unsigned via a +100 offset (real range 44-156,
+  `BSCORE`=0 means stuck → pass). Strictly better wins, dead heats
+  flip an LFSR coin, so no two demos match. Moves are staged like a human turn: select + reach rings, a
   30-frame beat (`DEMOWAIT`), land, 15 frames. `DEMOWAIT` polls GETIN
   + JOYRAW; any input bails to `MENU` (the menu half of MAIN — DEMO
   resets the stack pointer since it's jumped into mid-TITLESCREEN). A
   win or `DEMOTURNS` (200) turns without one jumps back to MAIN. Shot
   clock forced off, hints forced on for the show.
+- **Computer opponents**: the menu's second question (`NHUMANS`, 1 up
+  to NPLAYERS) splits the seats — players 0..NHUMANS-1 are human, the
+  rest belong to the machine. `TURNSTART` routes those to `AITURN`,
+  which reuses `DEMOAI` verbatim and stages the move like the demo
+  (select + rings, 30 frames, land, 15), but with plain `WAITFR`s —
+  input mustn't bail mid-game — and the shot clock never ticks for it.
+  Keys mashed during the machine's turn are flushed (`$C6`=0) before
+  play passes on; a win jumps to the shared WINNER. MENU seeds `RNDS`
+  from the jiffy clock for the AI's tie-breaking coin flips. Note for
+  staged tests: to force a specific move it must score strictly best —
+  opening jumps over a corner's front row gain ~4-6, so give the
+  intended piece a bigger gain (e.g. a jump chain into the goal hole)
+  or the coin flip may pick another piece.
 - **Board**: 17 rows × 25 cols "doubled-width" hex grid inside a
   $FF-padded 22×32 array at `$4000` (REACH parallel array at `$42C0`,
   BFS queue at `$4600`, HOMES parallel array at `$4700` = start-corner

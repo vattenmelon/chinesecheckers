@@ -157,8 +157,8 @@ MENU:   jsr CLS
         lda #COL_HELP
         jsr COLROW
         +PUTS STR_ASK,   9,  8
-        +PUTS STR_HLP1, 13,  8
-        +PUTS STR_HLP2, 15,  8
+        +PUTS STR_HLP1, 15,  8
+        +PUTS STR_HLP2, 16,  8
         +PUTS STR_HLP3, 17,  8
         +PUTS STR_GOAL, 20,  5
         lda #20
@@ -181,8 +181,32 @@ MENU:   jsr CLS
         sta NPLAYERS
         jsr BLIPSEL
 
-        ; second question: a per-move shot clock (default off)
-        +PUTS STR_ASK2, 11, 2
+        ; second question: how many seats are warm? the rest of the
+        ; field is played by the machine (the demo brain, DEMOAI)
+        +PUTS STR_ASK3, 11, 8
+        ldx #11             ; poke the top choice into the prompt
+        lda SCRLO,x
+        sta PTR2
+        lda SCRHI,x
+        sta PTR2+1
+        ldy #8+20           ; "(1-x)" - the x
+        lda NPLAYERS
+        clc
+        adc #$30            ; screen code digit
+        sta (PTR2),y
+.humk:  jsr GETIN
+        beq .humk
+        sec
+        sbc #'0'
+        beq .humk           ; zero humans is the demo's job
+        cmp NPLAYERS
+        beq +
+        bcs .humk
++       sta NHUMANS
+        jsr BLIPSEL
+
+        ; third question: a per-move shot clock (default off)
+        +PUTS STR_ASK2, 13, 2
 .timk:  jsr GETIN
         beq .timk
         ldx #0              ; off: '0', space or return
@@ -204,6 +228,10 @@ MENU:   jsr CLS
 .tgot:  stx TIMERSEC
         jsr BLIPSEL
 
+        lda JIFFY           ; seed the machine's coin flips (never zero)
+        bne +
+        lda #$A5
++       sta RNDS
         jsr INITGAME
         jsr CHROME
         lda #0
@@ -645,7 +673,11 @@ TURNSTART:
         sta TJLAST
         jsr CLRREACH
         jsr STATUS
-        +MSG STR_SELECT, 0, COL_TEXT
+        lda CURPLAYER       ; seats past the humans belong to the machine
+        cmp NHUMANS
+        bcc +
+        jmp AITURN
++       +MSG STR_SELECT, 0, COL_TEXT
         jsr FINDCURSOR
         jsr DRAWBOARD
         lda #$10
@@ -1093,6 +1125,59 @@ CANCEL:
         jmp KEYLOOP
 
 ;==========================================================================
+; AITURN - a computer player takes its turn
+;
+; entered from TURNSTART for every seat past NHUMANS. the demo's brain
+; (DEMOAI) picks the move and it plays out staged like a human turn:
+; the piece lights up with its reach rings (HINTFLAG permitting), a
+; beat, then it lands. unlike the demo, nothing here watches the door -
+; the humans are staying - so the waits are plain WAITFRs, and any keys
+; mashed meanwhile are dropped so they can't leak into the next turn.
+; the shot clock never ticks for the machine (it thinks in frames).
+;==========================================================================
+!zone aiturn
+AITURN:
+        +MSG STR_THINK, 0, COL_TEXT
+        jsr DRAWBOARD
+        jsr DEMOAI
+        bcc .pass           ; boxed in - pass the turn
+        lda BSR             ; act one: pick the piece up
+        sta SELR
+        lda BSC
+        sta SELC
+        lda #1
+        sta SELFLAG
+        jsr COMPREACH
+        jsr DRAWBOARD
+        jsr BLIPSEL
+        lda #30
+        jsr WAITFR
+        lda BDR             ; act two: put it down
+        sta CURSR
+        lda BDC
+        sta CURSC
+        jsr DOMOVE
+        lda #0
+        sta SELFLAG
+        jsr CLRREACH
+        jsr DRAWBOARD
+        jsr BLIPMOVE
+        jsr CHECKWIN
+        bcs .win
+        lda #15
+        jsr WAITFR
+.pass:  lda #0
+        sta $C6             ; drop keys typed at the machine
+        ldx CURPLAYER
+        inx
+        cpx NPLAYERS
+        bcc +
+        ldx #0
++       stx CURPLAYER
+        jmp TURNSTART
+.win:   jmp WINNER
+
+;==========================================================================
 ; WINNER - celebrate, wait for space, back to menu
 ;==========================================================================
 !zone winner
@@ -1273,6 +1358,7 @@ DEMOWAIT:
 ;==========================================================================
 !zone demoai
 DEMOAI:
+        jsr FINDDEEP        ; today's goal: the deepest hole still open
         lda #0
         sta BSCORE          ; 0 = nothing found (real scores are 44+)
         sta AR
@@ -1289,17 +1375,15 @@ DEMOAI:
         cmp PVAL
         beq +
         jmp .anext
-+       lda AR              ; one of ours - flood its moves
++       jsr DIST
+        sta SDIST           ; the ground we hold standing still
+        bne +
+        jmp .anext          ; 0 = parked deep in the corner: never
++       lda AR              ; disturb a peg that is already home
         sta SELR
         lda AC
         sta SELC
         jsr COMPREACH
-        lda AR
-        sta TMPR
-        lda AC
-        sta TMPC
-        jsr DIST
-        sta SDIST           ; the ground we hold standing still
         lda #0
         sta XR
 .xrow:  ldx XR
@@ -1363,11 +1447,52 @@ DEMOAI:
 .none:  clc
         rts
 
-; DIST - how far TMPR/TMPC sits from the current player's target tip:
-; 2*|dr| + |dc|. rows weigh double so the pull is toward the far point
-; of the corner, which packs the triangle from the back.
+; DIST - how far TMPR/TMPC sits from where the current player still has
+; work to do. while the target corner has an open hole, the goal is the
+; DEEPEST one (FINDDEEP; nearest the tip) rather than the tip itself:
+; a bare pull toward the tip was a genuine endgame trap - on the side
+; corners, cells on the tip row OUTSIDE the corner measure nearer the
+; tip than the corner's own pocket cells, so the last peg would orbit
+; the tip row forever instead of walking round into the one free hole.
+; a peg already parked in the corner as deep as the goal hole scores 0
+; (= home, DEMOAI never disturbs it). no open hole at all (the corner
+; still full of enemy pegs early on) falls back to the plain tip pull.
 !zone dist
 DIST:
+        lda GOALF
+        bne +
+        jmp TIPDIST         ; no hole to aim at yet - pull to the tip
++       jsr INCORNER
+        bcc .roam
+        jsr TIPDIST         ; parked in the corner - deep enough?
+        cmp GOALD
+        beq .hold           ; as deep as the goal: sideways swaps only
+        bcc .hold           ; deeper: this peg is done
+.roam:  lda TMPR            ; 2*|dr| + |dc| to the goal hole
+        sec
+        sbc GOALR
+        bcs +
+        eor #$FF
+        adc #1              ; carry is clear here, so this is -A
++       asl
+        sta T2
+        lda TMPC
+        sec
+        sbc GOALC
+        bcs +
+        eor #$FF
+        adc #1
++       clc
+        adc T2
+        rts
+.hold:  lda #0
+        rts
+
+; TIPDIST - 2*|dr| + |dc| from TMPR/TMPC to the target corner's tip.
+; rows weigh double so the pull is toward the far point of the corner,
+; which packs the triangle from the back.
+!zone tipdist
+TIPDIST:
         ldx CURPLAYER
         ldy TARGETC,x
         lda TMPR
@@ -1386,6 +1511,79 @@ DIST:
         adc #1
 +       clc
         adc T2
+        rts
+
+; FINDDEEP - scan the current player's target corner for open holes and
+; remember the deepest (lowest TIPDIST) in GOALR/GOALC/GOALD with GOALF=1.
+; GOALF=0 means no hole is open. run once per DEMOAI turn - the board
+; holds still while the moves are being weighed.
+!zone finddeep
+FINDDEEP:
+        lda #0
+        sta GOALF
+        lda #$FF
+        sta GOALD
+        jsr CORNBASE
+        lda #10
+        sta CNT2
+.lp:    lda CORNERS,x
+        sta TMPR
+        lda CORNERS+1,x
+        sta TMPC
+        stx T1
+        jsr GETCELL
+        bne .next           ; a peg (ours or theirs) - no hole here
+        jsr TIPDIST
+        cmp GOALD
+        bcs .next           ; no deeper than the best so far
+        sta GOALD
+        lda TMPR
+        sta GOALR
+        lda TMPC
+        sta GOALC
+        lda #1
+        sta GOALF
+.next:  ldx T1
+        inx
+        inx
+        dec CNT2
+        bne .lp
+        rts
+
+; INCORNER - carry set if TMPR/TMPC is a cell of the target corner
+!zone incorner
+INCORNER:
+        jsr CORNBASE
+        lda #10
+        sta CNT2
+.lp:    lda CORNERS,x
+        cmp TMPR
+        bne .next
+        lda CORNERS+1,x
+        cmp TMPC
+        beq .yes
+.next:  inx
+        inx
+        dec CNT2
+        bne .lp
+        clc
+        rts
+.yes:   sec
+        rts
+
+; CORNBASE - X = the current player's target corner * 20 (CORNERS index)
+!zone cornbase
+CORNBASE:
+        ldx CURPLAYER
+        lda TARGETC,x
+        asl
+        asl
+        sta T1
+        asl
+        asl
+        clc
+        adc T1
+        tax
         rts
 
 ; RND - 8-bit lfsr, taps $1D. cheap and cheerful.
@@ -2910,7 +3108,9 @@ BYROW:  !for i, 0, 16 { !byte (12*i) >> 3 }
 STR_TITLE:  !scr "chinese checkers",0
 STR_CRED:   !scr "(c) 2026 vattenmelon",0
 STR_ASK:    !scr "how many players? (2-6)",0
+STR_ASK3:   !scr "how many humans? (1- )",0
 STR_ASK2:   !scr "move timer? 0=off 1=10s 3=30s 6=60s",0
+STR_THINK:  !scr "computer thinks",0
 STR_TIMEUP: !scr "time up!",0
 STR_HLP1:   !scr "stick/wasd : move cursor",0
 STR_HLP2:   !scr "fire/space : select + move",0
@@ -2960,6 +3160,8 @@ STR_R15:    !scr "f3 toggles these hints on and off.",0
 ; variables
 ;==========================================================================
 NPLAYERS:  !byte 0
+NHUMANS:   !byte 0          ; players 0..NHUMANS-1 hold sticks; the
+                            ; rest are the machine's (AITURN/DEMOAI)
 CURPLAYER: !byte 0
 PVAL:      !byte 0          ; current player's board value (1-6)
 CURSR:     !byte 0
@@ -3029,6 +3231,10 @@ BDR:       !byte 0
 BDC:       !byte 0
 ASCORE:    !byte 0          ; score of the move being weighed
 SDIST:     !byte 0          ; distance of the piece standing still
+GOALF:     !byte 0          ; FINDDEEP: 1 = a goal hole exists
+GOALR:     !byte 0          ; FINDDEEP: the deepest open hole
+GOALC:     !byte 0
+GOALD:     !byte 0          ; its TIPDIST (the freeze threshold)
 AR:        !byte 0          ; piece scan cursor
 AC:        !byte 0
 ACNT:      !byte 0

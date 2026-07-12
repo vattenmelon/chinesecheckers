@@ -1,7 +1,8 @@
 # Chinese Checkers — Commodore 64
 
 A complete Chinese Checkers game for the Commodore 64, written in 6510
-assembly. 2–6 players, hotseat, full rules enforcement.
+assembly. 2–6 players — any mix of humans (hotseat) and computer
+opponents — with full rules enforcement.
 
 ![Chinese Checkers]
 
@@ -28,6 +29,11 @@ assembly. 2–6 players, hotseat, full rules enforcement.
   per-cell color RAM
 - 2 to 6 players with standard corner assignments (opposite pairs for 2
   and 4 players, alternating corners for 3, all six for 6)
+- Single-player mode: the menu asks how many of the seats are human;
+  the rest are played by the computer — from a lone human against one
+  to five machine opponents up to a full six-human hotseat. Computer
+  turns play out on screen like a human's: the chosen piece lights up
+  with its legal-move rings, a beat, and the move lands
 - Optional per-move shot clock (off / 10 / 30 / 60 seconds, chosen in
   the menu): the seconds tick down next to the status peg, turn red for
   the last five, and beep with rising pitch for the last three; when
@@ -59,6 +65,7 @@ assembly. 2–6 players, hotseat, full rules enforcement.
 | `F1`           | Pause and show the rules     |
 | `F3`           | Toggle legal-move hints      |
 | `2`–`6`        | Choose player count (menu)   |
+| `1`–`6`        | Choose how many are human (menu; the rest play themselves) |
 | `0` `1` `3` `6` | Choose move timer: off/10s/30s/60s (menu; `SPACE`/`RETURN` = off) |
 | Any key / fire | Leave the title screen (or the demo) |
 
