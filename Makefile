@@ -1,6 +1,6 @@
 all: chinesecheckers.prg
 
-chinesecheckers.prg: main.asm
+chinesecheckers.prg: main.asm img2c64mc.prg
 	acme main.asm
 
 d64: chinesecheckers.d64

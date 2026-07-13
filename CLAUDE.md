@@ -2,9 +2,11 @@
 
 A complete Chinese Checkers game for the Commodore 64 in 6510 assembly
 (ACME syntax), single source file `main.asm` → `chinesecheckers.prg`
-(~7.9 KB). Fully functional and verified; see README.md for gameplay
-features and controls. Session premise: written in the voice of a
-professional 1980s C64 developer. Branding: "(C) 2026 VATTENMELON".
+(~30 KB: ~6 KB code + the title photo bitmap, which `!bin`-includes
+`img2c64mc.prg` — keep that file). Fully functional and verified; see
+README.md for gameplay features and controls. Session premise: written
+in the voice of a professional 1980s C64 developer. Branding:
+"(C) 2026 VATTENMELON".
 
 ## Build
 
@@ -25,17 +27,22 @@ Homebrew.
 The whole game was verified without touching a real keyboard:
 
 ```sh
-x64sc -default -warp -sounddev dummy -limitcycles 70000000 \
-      -keybuf " 33 sss s " -exitscreenshot out.png chinesecheckers.prg
+x64sc -default -warp -sounddev dummy -autostartprgmode 1 \
+      -limitcycles 40000000 -keybuf " 33 sss s " \
+      -exitscreenshot out.png chinesecheckers.prg
 ```
 
+- `-autostartprgmode 1` injects the prg into RAM instead of loading it
+  through the emulated serial bus — essential since the title photo
+  grew the prg to ~30 KB (a serial load burns ~60M+ cycles on its
+  own). Injected, boot+start is ~3M cycles; the title is up by ~5M.
 - The title screen comes first and swallows one key (any key or fire
   dismisses it) — keybuf strings must lead with a throwaway key, hence
   the leading space above.
 - The title auto-starts the attract mode after `DEMOSECS` (10) idle
   seconds. `-keybuf` feeds keys within the first emulated seconds, so
   scripted runs never trip it; to test the demo itself, run with NO
-  keybuf. Boot+autostart is ~20M cycles, so the demo begins ~30M in.
+  keybuf (injected, the demo begins ~14M cycles in, so budget ~20M+).
   Any key/joystick input during the demo exits to the menu.
 - The menu asks three questions: player count (`2`-`6`), human count
   (`1` up to the player count — the rest are computer seats), then
@@ -48,9 +55,9 @@ x64sc -default -warp -sounddev dummy -limitcycles 70000000 \
 - `-keybuf` types PETSCII into the KERNAL buffer, feeding gradually as
   the program drains it — this is why ALL game controls are plain
   printable keys (WASD/space/Q/digits): trivially scriptable.
-- `-limitcycles N` auto-exits after N emulated cycles; boot+autostart
-  takes ~10-20M, budget ~50-70M for a few moves. `-warp` makes it seconds
-  of wall time. Runs open a GUI window briefly; that's fine.
+- `-limitcycles N` auto-exits after N emulated cycles; with injection
+  budget ~30-40M for a few moves. `-warp` makes it seconds of wall
+  time. Runs open a GUI window briefly; that's fine.
 - `-exitscreenshot f.png` writes a 384×272 PNG at exit. Upscale for
   legibility: `sips -z 544 768 f.png --out f_big.png`.
 - The cursor blinks every 16 jiffies (~320k cycles). If a screenshot
@@ -90,34 +97,31 @@ x
 ## Architecture (main.asm)
 
 - **Title screen**: `TITLESCREEN` runs before the menu (and again after
-  every game — WINNER jumps to MAIN). Big "CHINESE CHECKERS" logo in a
-  2×2-char font: 8 hand-drawn 7×7 letters (`BIGGLY`) pixel-doubled by
-  `BIGFONTINIT` (via `DBLTAB`) into chars 106-137 — the free gap between
-  the normal glyph variants (64-105) and the reverse ones (192+).
-  `PUTBIG` prints them, `TITLECOLOR`/`TCYCTICK` cycle colors along the
-  letters every 8 jiffies, `TBLINK` blinks the key prompt.
-  The title (only) runs in **multicolor char mode**: TITLESCREEN sets
-  $D016 bit 4 with $D022=brown, $D023=orange; MENU and DEMO clear it on
-  the way out. Cells with color RAM 8-15 render multicolor (bit pairs:
-  00 bg, 01 brown, 10 orange, 11 color ram), cells 0-7 stay hires — so
-  all title text must use colors <8 (`TPCOLS` swaps the logo cycle's
-  orange for blue; the prompt blinks white/`COL_TDIM`).
-  `TITLESTAR` draws the board like a photograph: a wooden hexagon whose
-  vertices meet the star tips (`HEXL`/`HEXW` spans; diagonal edges
-  smoothed by four bevel trios, filled lit up top / shaded below),
-  top-lit via five wood shades — solid orange → orange/brown checker →
-  satin brown → brown/black checker → near-black (`ROWWCH` maps star
-  row → wood char; orange→brown→black is a luminance ramp, so the
-  checkers read as smooth blends). Each hole is a dark pit with an
-  orange glint on its far rim (hole char = wood char + 5). Marbles are
-  round with a warm highlight and contact shadow, body from color RAM
-  (`$08|color`); orange has no multicolor slot below 8, so its marble
-  (`CH_TBALLO`) takes its body from $D023 with a white glint, and the
-  top/bottom tip corners get surround-matched marble variants
-  (`BCHTAB`). One char per hole at (7+r, 7+c). The 26 chars (woods
-  138-142, holes 143-147, marbles 148-151, bevels 152-163; `TITLEG`
-  holds the pair maps) sit in the 138-191 gap; `CHARSETINIT` copies
-  them in at the end.
+  every game — WINNER jumps to MAIN). It shows a real photograph of the
+  board: an img2c64mc conversion to a full-screen **multicolor bitmap**,
+  `!bin`-included from `img2c64mc.prg` (the tool's self-displaying prg;
+  offsets in the source comment) and assembled at its final address in
+  VIC bank 1 — screen at `TSCR` $5C00, bitmap at `TBMP` $6000, above the
+  board arrays, so nothing is copied at runtime except the color RAM
+  (`TCOLPAK` at $5A00, packed two cells per byte low-nibble-first,
+  unpacked by `TCOLUNPACK`). TITLESCREEN sets $DD00 bank 1, $D018=$78,
+  $D016 multicolor, $D011=$3B; every exit goes through `TITLEOFF`
+  (text mode, bank 0, $D018=$1E) before MENU or DEMO.
+  The photo is black at rows 0-3 and 20-24 (board spans rows 4-19,
+  cols 9-31); all text is drawn into that black margin, into the bitmap
+  itself, as %11 bit pairs so color RAM alone colors it (any of the 16
+  colors — no char-mode multicolor restrictions). The big "CHINESE
+  CHECKERS" logo: `PUTBIG` maps each 7×7 `BIGGLY` letter pixel to one
+  multicolor pixel × two scanlines via `DBLTAB` (doubling a bit makes
+  the %11 pair), giving the same 14×14 letters in a 2×2-cell block at
+  rows 0-1/3-4; letters are OR'd over the picture, so the board's top
+  vertex (cell 4,21 — %01 pixels only) survives between line two's
+  letters. `TITLECOLOR`/`TCYCTICK` cycle the letters through all six
+  `PCOLORS` (orange included) every 8 jiffies by rewriting color RAM.
+  Credits and the key prompt are ROM-font text at double width
+  (`PUTSMALL`, glyphs read from CHSET 0-63): rows 20/22 white, prompt
+  at row 24 cols 1-38 blinked white/`COL_TDIM` by `TBLINK` via
+  `SPANCOL`. `BMADDR`/`BMLO`/`BMHI` map cell (row,col) → bitmap byte.
 - **Title music**: "Mo Li Hua" (Jasmine Flower, trad. Chinese, all C
   pentatonic) loops on the title screen. `MUSTICK` is a two-voice
   per-jiffy player polled from the title wait loop: voice 1 melody on

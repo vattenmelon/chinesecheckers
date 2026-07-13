@@ -8,13 +8,11 @@ opponents — with full rules enforcement.
 
 ## Features
 
-- Animated title screen: a big "CHINESE CHECKERS" logo in a custom
-  double-size font with cycling colors over a photographic rendition
-  of the board — the screen flips to multicolor mode for a top-lit
-  wooden hexagon that fades from sunlit orange down to shadow, every
-  hole a drilled pit with light catching its far rim, and all sixty
-  marbles in place with highlights and contact shadows — plus a
-  blinking key prompt
+- Animated title screen: a photograph of the board (converted to a
+  full-screen C64 multicolor bitmap with img2c64mc) with the big
+  "CHINESE CHECKERS" logo drawn into the sky above it in a custom
+  double-size font with cycling colors, plus credits and a blinking
+  key prompt rendered straight into the picture
 - Title music: a two-voice SID arrangement of "Mo Li Hua" (Jasmine
   Flower), the traditional Chinese folk song — pentatonic melody on a
   flute-like triangle wave over a plucked bass ostinato
@@ -94,14 +92,18 @@ Load on real hardware or any emulator: `LOAD "*",8,1` then `RUN`.
   with the source hole vacated during the search for correct hop
   physics; single steps are added afterwards
 - Pure KERNAL I/O (`GETIN`), no interrupts stolen — the whole game is
-  a ~5.8 KB PRG
+  a ~30 KB PRG (~6 KB of code, the rest is the title photograph parked
+  at its final VIC bank 1 address so nothing moves at load time)
 - Custom charset at `$3800`, built at startup: text chars 0–63 copied
   from ROM, plus peg/hole glyphs pre-shifted to every pixel phase the
   14×12 lattice needs (holes can straddle up to 2×2 chars); reverse-video
   copies live at +128 so selection/cursor still work with `ORA #$80`
-- The title logo font is generated at startup too: eight hand-drawn
-  7×7 letters are pixel-doubled into 14×14 glyphs (four chars each),
-  filling the free chars between the normal and reverse glyph sets
+- The title runs in multicolor bitmap mode (VIC bank 1: screen `$5C00`,
+  bitmap `$6000`); the logo and text are drawn into the bitmap at
+  showtime — eight hand-drawn 7×7 letters where each source pixel
+  becomes one multicolor pixel two scanlines tall (the same 14×14
+  letter shapes as ever), and ROM-font text at double width, all as
+  `%11` bit pairs so color RAM alone cycles and blinks them
 - Both joystick ports work: `$DC00` (port 2) and `$DC01` (port 1) are
   ANDed together — the lines are active low, so a press on either stick
   wins. All column selects are released first (IRQs briefly masked) so

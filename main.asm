@@ -26,26 +26,19 @@ JIFFY    = $00A2            ; kernal jiffy clock (low byte)
 CH_BALL0 = 64               ; peg glyph, x phase 0 (see CHARSETINIT)
 CH_RING0 = 85               ; ring glyph, x phase 0
 CH_SPC   = $20
-BIGCHAR  = 106              ; 2x2 title font: 8 letters x 4 chars (106-137)
-CH_SOLID = 138              ; title board: 5 wood shades, sunlit to deep
-                            ; shade (138-142); each drilled hole char sits
-                            ; 5 above its wood (143-147)
-CH_TBALL = 148              ; title board marbles: on brown wood, orange
-CH_TBALLO= 149              ; marble ($d023 body), on the sunlit tip (+2),
-                            ; on the shaded tip (+3)
-CH_EDGE  = 152              ; title board: 12 hexagon bevel chars (152-163)
+
+;--- title photo (img2c64mc conversion, vic bank 1) -----------------------
+TBMP     = $6000            ; the board photograph, multicolor bitmap
+TSCR     = $5C00            ; its screen ram (color bit pairs 01/10)
 
 ;--- colors --------------------------------------------------------------
 COL_HOLE  = $0B             ; dark grey empty hole
-COL_WOOD  = $09             ; brown: the wooden board on the title screen
 COL_REACH = $01             ; white = legal destination
 COL_TEXT  = $01
 COL_TITLE = $07
 COL_HELP  = $0F
 COL_BAD   = $0A
-COL_TDIM  = $06             ; prompt blink, dim phase (title runs multicolor:
-                            ; color ram 8-15 flips a cell to chunky pixels,
-                            ; so title text must stick to colors 0-7)
+COL_TDIM  = $06             ; title prompt blink, dim phase
 
 ;--- screen layout -------------------------------------------------------
 ; the board sits on a 7px-horizontal / 12px-vertical lattice so the star
@@ -106,6 +99,18 @@ HOMES = $4700               ; 704 bytes, parallel to BOARD: 0=nobody's
         jsr MSGSHOW
 }
 
+!macro PUTSM .str, .row, .col {
+        lda #<.str
+        sta STRP
+        lda #>.str
+        sta STRP+1
+        lda #.row
+        sta TMPROW
+        lda #.col
+        sta TMPCOL
+        jsr PUTSMALL
+}
+
 ;--------------------------------------------------------------------------
 ; BASIC stub: 10 SYS 2064
 ;--------------------------------------------------------------------------
@@ -129,7 +134,6 @@ MAIN:
 }
         jsr SIDINIT
         jsr CHARSETINIT
-        jsr BIGFONTINIT
         lda #$1E            ; screen at $0400, charset at $3800
         sta $D018
         lda #$01
@@ -142,10 +146,6 @@ MAIN:
         jsr CLS
         jsr TITLESCREEN
 MENU:   jsr CLS
-        lda $D016           ; the title runs multicolor - back to hires
-        and #$EF
-        sta $D016
-
         +PUTS STR_TITLE, 3, 12
         lda #3
         sta TMPROW
@@ -241,21 +241,28 @@ MENU:   jsr CLS
 ;==========================================================================
 ; TITLESCREEN - the attract screen shown before the menu
 ;
-; big "CHINESE CHECKERS" logo in the 2x2 custom font (colors cycle
-; through the six peg colors), the star board fully populated in all
-; six colors as the centerpiece, credits, and a blinking key prompt.
-; any key or fire drops through to the menu; DEMOSECS seconds with no
-; takers and the game wanders off to play itself (DEMO).
+; the board as a photograph: a full-screen multicolor bitmap (an
+; img2c64mc conversion, assembled in place at TSCR/TBMP in vic bank 1,
+; color ram unpacked by TCOLUNPACK).  the big "CHINESE CHECKERS" logo
+; and the credits are drawn straight into the picture's black sky and
+; floor - the logo letters cycle the six peg colors, the key prompt
+; blinks.  any key or fire drops through to the menu; DEMOSECS seconds
+; with no takers and the game wanders off to play itself (DEMO).
 ;==========================================================================
 !zone titlescreen
 TITLESCREEN:
-        lda $D016           ; the title goes multicolor for the board photo:
-        ora #$10            ; bits 01 = brown wood, 10 = orange (warm light),
-        sta $D016           ; 11 = color ram (marbles / the wood's grain)
-        lda #COL_WOOD
-        sta $D022
-        lda #$08            ; orange: hole rims, marble glints, lit grain
-        sta $D023
+        lda $DD00           ; vic bank 1: the photo lives at $5C00/$6000,
+        and #$FC            ; safely above the board arrays
+        ora #$02
+        sta $DD00
+        lda #$78            ; screen TSCR, bitmap TBMP
+        sta $D018
+        lda $D016
+        ora #$10            ; multicolor...
+        sta $D016
+        lda #$3B
+        sta $D011           ; ...bitmap mode
+        jsr TCOLUNPACK
         lda #<BT_LINE1
         sta STRP
         lda #>BT_LINE1
@@ -277,14 +284,17 @@ TITLESCREEN:
         lda #0
         sta CYCPH
         jsr TITLECOLOR
-        +PUTS STR_CRED,  6,  0
-        +PUTS STR_TCODE, 6, 26
-        lda #6
+        +PUTSM STR_CRED,  20, 0     ; credits, double width, on the black
+        +PUTSM STR_TCODE, 22, 6     ; floor under the board
+        +PUTSM STR_PRESS, 24, 1
+        lda #20
         sta TMPROW
-        lda #COL_TEXT       ; COL_HELP is >= 8: multicolor mush on the title
+        lda #COL_TEXT
         jsr COLROW
-        jsr TITLESTAR
-        +PUTS STR_PRESS, 24, 10
+        lda #22
+        sta TMPROW
+        lda #COL_TEXT
+        jsr COLROW
         lda #$FF            ; force both tickers to paint at once
         sta TLASTJ
         lda #$01
@@ -317,6 +327,7 @@ TITLESCREEN:
         dec DSECS
         bne .wait
         jsr MUSTOP          ; nobody home - the game sells itself
+        jsr TITLEOFF
         jmp DEMO
 .stir:  lda #DEMOSECS
         sta DSECS
@@ -326,12 +337,76 @@ TITLESCREEN:
 .rel:   jsr JOYRAW          ; let go of fire before the menu
         and #$10
         bne .rel
-.done:  jmp MUSTOP
+.done:  jsr MUSTOP
+        ; fall through: hand the vic back to the game
+
+; TITLEOFF: text mode, hires, bank 0 - the game's normal display
+TITLEOFF:
+        lda #$1B
+        sta $D011
+        lda $D016
+        and #$EF
+        sta $D016
+        lda #$1E            ; screen at $0400, charset at $3800
+        sta $D018
+        lda $DD00
+        ora #$03            ; vic bank 0
+        sta $DD00
+        rts
+
+; TCOLUNPACK: the photo's color ram, packed two cells to the byte
+; (low nibble first) - unpack TCOLPAK's 500 bytes onto all 1000 cells
+!zone tcolunpack
+TCOLUNPACK:
+        lda #<TCOLPAK
+        sta PTR
+        lda #>TCOLPAK
+        sta PTR+1
+        lda #<COLRAM
+        sta PTR2
+        lda #>COLRAM
+        sta PTR2+1
+        lda #2              ; 2 x 250 source bytes
+        sta CNT2
+.half:  lda #250
+        sta CNT
+.b:     ldy #0
+        lda (PTR),y
+        pha
+        and #$0F
+        sta (PTR2),y
+        pla
+        lsr
+        lsr
+        lsr
+        lsr
+        iny
+        sta (PTR2),y
+        inc PTR
+        bne +
+        inc PTR+1
++       lda PTR2
+        clc
+        adc #2
+        sta PTR2
+        bcc +
+        inc PTR2+1
++       dec CNT
+        bne .b
+        dec CNT2
+        bne .half
+        rts
 
 ;==========================================================================
-; PUTBIG - print STRP at TMPROW/TMPCOL in the 2x2 title font
-; each letter is 4 chars: top pair at TMPROW, bottom pair one row down.
-; unknown codes (spaces) just advance. leaves TMPCOL past the string.
+; PUTBIG - draw STRP at cell TMPROW/TMPCOL in the big title letters,
+; straight into the photo bitmap.  each BIGGLY source pixel becomes one
+; multicolor pixel doubled to two scanlines (via DBLTAB - doubling a
+; bit is the %11 pair), so a letter is the same 14x14 shape as ever in
+; a 2x2 cell block, its color from color ram (TITLECOLOR cycles it).
+; the glyphs are OR'd over the picture: the board's top vertex pokes
+; between the second line's letters untouched - its pixels are %01
+; pairs, which the color cycle can't reach.  unknown codes (spaces)
+; just advance.  leaves TMPCOL past the string.
 ;==========================================================================
 !zone putbig
 PUTBIG:
@@ -346,41 +421,151 @@ PUTBIG:
         dex
         bpl .find
         bmi .adv
-.got:   txa
+.got:   txa                 ; PTR -> the letter's 7 source rows
+        asl
         asl
         asl
         clc
-        adc #BIGCHAR
-        sta DCODE
-        ldx TMPROW
-        lda SCRLO,x
-        clc
-        adc TMPCOL
-        sta PTR2
-        lda SCRHI,x
+        adc #<BIGGLY
+        sta PTR
+        lda #>BIGGLY
         adc #0
+        sta PTR+1
+        jsr BMADDR
+        lda #0
+        sta KK
+.row:   ldy KK
+        cpy #4              ; source rows 4-6 land in the bottom cell pair
+        bne +
+        lda PTR2
+        clc
+        adc #<320
+        sta PTR2
+        lda PTR2+1
+        adc #>320
         sta PTR2+1
-        ldx DCODE
-        txa
-        ldy #0
++       lda (PTR),y
+        pha
+        lsr
+        lsr
+        lsr
+        lsr
+        tax
+        lda DBLTAB,x
+        sta HIB             ; left cell, pixels doubled
+        pla
+        and #$0F
+        tax
+        lda DBLTAB,x
+        sta LOB             ; right cell
+        lda KK              ; source row k -> scanlines 2k, 2k+1
+        and #3
+        asl
+        tay
+        lda (PTR2),y
+        ora HIB
         sta (PTR2),y
-        inx
-        txa
         iny
+        lda (PTR2),y
+        ora HIB
         sta (PTR2),y
-        inx
-        txa
-        ldy #40
+        tya
+        clc
+        adc #7              ; the right-hand cell is 8 bytes on
+        tay
+        lda (PTR2),y
+        ora LOB
         sta (PTR2),y
-        inx
-        txa
         iny
+        lda (PTR2),y
+        ora LOB
         sta (PTR2),y
+        inc KK
+        lda KK
+        cmp #7
+        bcc .row
 .adv:   inc TMPCOL
         inc TMPCOL
         ldy T3
         iny
+        jmp .ch
+
+;==========================================================================
+; PUTSMALL - draw STRP at cell TMPROW/TMPCOL into the photo bitmap as
+; double-width text: each rom glyph pixel becomes one multicolor pixel,
+; so a character covers two cells, color from color ram.  the cells are
+; overwritten - only fit for the picture's black floor.
+;==========================================================================
+!zone putsmall
+PUTSMALL:
+        ldy #0
+.ch:    lda (STRP),y
+        beq .out
+        sty T3
+        sta T1              ; PTR = CHSET + code*8 (codes 0-63: rom text)
+        lda #0
+        asl T1
+        rol
+        asl T1
+        rol
+        asl T1
+        rol
+        clc
+        adc #>CHSET
+        sta PTR+1
+        lda T1
+        sta PTR
+        jsr BMADDR
+        ldy #7
+.row:   lda (PTR),y
+        pha
+        lsr
+        lsr
+        lsr
+        lsr
+        tax
+        lda DBLTAB,x
+        sta (PTR2),y        ; left cell
+        pla
+        and #$0F
+        tax
+        tya
+        clc
+        adc #8              ; right cell
+        tay
+        lda DBLTAB,x
+        sta (PTR2),y
+        tya
+        sec
+        sbc #8
+        tay
+        dey
+        bpl .row
+        inc TMPCOL
+        inc TMPCOL
+        ldy T3
+        iny
         bne .ch
+.out:   rts
+
+; BMADDR: PTR2 -> byte 0 of cell TMPROW/TMPCOL in the photo bitmap
+!zone bmaddr
+BMADDR:
+        lda #0
+        sta PTR2+1
+        lda TMPCOL          ; col*8 (9 bits: only the last shift carries)
+        asl
+        asl
+        asl
+        rol PTR2+1
+        ldx TMPROW
+        clc
+        adc BMLO,x
+        sta PTR2
+        lda PTR2+1
+        adc BMHI,x
+        sta PTR2+1
+        rts
 
 ;==========================================================================
 ; TITLECOLOR - paint the logo letters, cycling the six peg colors
@@ -413,7 +598,7 @@ TITLECOLOR:
         sta PTR2+1
         ldy #0
 .lt:    ldx CIDX
-        lda TPCOLS,x        ; hires-safe cycle: orange would go multicolor
+        lda PCOLORS,x       ; bitmap %11 pixels: orange is welcome here
         sta COLV
         inx
         cpx #6
@@ -475,186 +660,12 @@ TBLINK:
         ldx #COL_TDIM
 +       lda #24
         sta TMPROW
-        lda #10
-        sta TMPCOL
-        lda #19
+        lda #1              ; the prompt is double width: 19 chars,
+        sta TMPCOL          ; 38 cells
+        lda #38
         sta CNT2
         txa
         jmp SPANCOL
-
-;==========================================================================
-; TITLESTAR - the board as pin-up, done up like a photograph: a wooden
-; hexagon in multicolor chars (corners bevelled with the CH_EDGE trios so
-; the slopes read as clean diagonals) whose vertices meet the six star
-; tips.  the wood is a brown/color-ram checker; WBANDC runs the second
-; color yellow -> red -> black down the rows, so light falls from above.
-; every hole is a dark circle drilled into the wood with an orange glint
-; on its far rim, and the corner triangles hold round marbles - body in
-; the player color (color ram), warm highlight, contact shadow.  orange
-; has no color-ram slot below 8, so its marble is a second char that
-; takes its body from $d023 and a white glint from color ram instead.
-; hole (r,c) lands at screen (7+r, 7+c) - rows 7-23; wood cols 6-33.
-;==========================================================================
-!zone titlestar
-TITLESTAR:
-        lda #0              ; --- the wooden hexagon first ---
-        sta TMPR
-.hrow:  lda TMPR
-        clc
-        adc #7
-        tax
-        lda SCRLO,x
-        sta PTR2
-        lda SCRHI,x
-        sta PTR2+1
-        ldx TMPR
-        lda HEXW,x          ; solid span of this row
-        sta CNT
-        ldy HEXL,x
-.hcol:  ldx TMPR
-        lda ROWWCH,x        ; light grain up top, dense weave in the shade
-        jsr THSET
-        iny
-        dec CNT
-        bne .hcol
-        lda TMPR            ; sloped rows get bevel trios both sides
-        cmp #4
-        bcc .topb
-        cmp #13
-        bcs .botb
-        bcc .hnx            ; middle rows: sides are plumb, no bevel
-.topb:  lda #CH_EDGE
-        bne +
-.botb:  lda #CH_EDGE+6
-+       sta T3              ; base of the 6-char bevel set
-        lda #0
-        sta T1
-        ldx TMPR            ; left trio sits 3 cells before the span
-        lda HEXL,x
-        sec
-        sbc #3
-        tay
-.ec:    lda T1
-        clc
-        adc T3
-        jsr THSET
-        iny
-        inc T1
-        lda T1
-        cmp #3
-        bne +
-        ldx TMPR            ; hop across to the right trio
-        lda HEXL,x
-        clc
-        adc HEXW,x
-        tay
-+       lda T1
-        cmp #6
-        bcc .ec
-.hnx:   inc TMPR
-        lda TMPR
-        cmp #17
-        bcs +
-        jmp .hrow
-        ; --- drill the holes ---
-+       lda #0
-        sta TMPR
-.row:   ldx TMPR
-        lda ROWSTART,x
-        sta TMPC
-        lda ROWLEN,x
-        sta CNT
-.col:   ldx TMPR
-        lda ROWWCH,x        ; the hole char sits 5 above its wood char,
-        clc                 ; so the shading runs right past the holes
-        adc #5
-        sta CHARV
-        lda #$08            ; color ram 8+ = multicolor (no 11 pixels here)
-        sta COLV
-        jsr TPLOT
-        inc TMPC
-        inc TMPC
-        dec CNT
-        bne .col
-        inc TMPR
-        lda TMPR
-        cmp #17
-        bcc .row
-        ; drop ten marbles into every corner
-        lda #0
-        sta PLIDX
-        sta CIDX
-.cn:    ldx PLIDX
-        lda PCOLORS,x
-        cmp #$08            ; orange: body from $d023, white glint ($09)
-        bne .pcol
-        lda #CH_TBALLO
-        sta CHARV
-        lda #$09
-        bne .cset
-.pcol:  ora #$08            ; bit 3 flips the cell multicolor
-        pha
-        lda BCHTAB,x        ; x is still the corner: the top and bottom
-        sta CHARV           ; tips get marbles matching their lighting
-        pla
-.cset:  sta COLV
-        lda #10
-        sta CNT2
-.pg:    ldx CIDX
-        lda CORNERS,x
-        sta TMPR
-        lda CORNERS+1,x
-        sta TMPC
-        jsr TPLOT
-        inc CIDX
-        inc CIDX
-        dec CNT2
-        bne .pg
-        inc PLIDX
-        lda PLIDX
-        cmp #6
-        bcc .cn
-        rts
-
-; TPLOT: put char CHARV color COLV at title-star cell TMPR/TMPC
-!zone tplot
-TPLOT:
-        lda TMPR
-        clc
-        adc #7
-        tax
-        lda SCRLO,x
-        sta PTR2
-        lda SCRHI,x
-        sta PTR2+1
-        lda TMPC
-        clc
-        adc #7
-        tay
-        lda CHARV
-        sta (PTR2),y
-        lda PTR2+1
-        clc
-        adc #$D4
-        sta PTR2+1
-        lda COLV
-        sta (PTR2),y
-        rts
-
-; THSET: put char A at column Y of the row under PTR2.  wood cells have
-; no color-ram pixels; 8 just flips the cell multicolor.
-!zone thset
-THSET:  sta (PTR2),y
-        lda PTR2+1
-        pha
-        clc
-        adc #$D4            ; color ram shadows the screen
-        sta PTR2+1
-        lda #$08
-        sta (PTR2),y
-        pla
-        sta PTR2+1
-        rts
 
 ;==========================================================================
 ; TURNSTART - set up the current player's turn
@@ -1228,9 +1239,6 @@ WINNER:
 DEMO:
         ldx #$FF            ; we jumped out of TITLESCREEN - tidy up
         txs
-        lda $D016           ; the title runs multicolor - back to hires
-        and #$EF
-        sta $D016
         lda JIFFY           ; seed the noise maker (never zero)
         bne +
         lda #$A5
@@ -2867,97 +2875,7 @@ CHARSETINIT:
         cmp #4
         bcs +
         jmp .glyph
-+       ldx #0              ; 26 title-board chars = 208 bytes (TITLEG) -
-.tg:    lda TITLEG,x        ; too many for a bpl countdown, so count up
-        sta CHSET+CH_SOLID*8,x
-        inx
-        cpx #208
-        bne .tg
-        rts
-
-;==========================================================================
-; BIGFONTINIT - build the 2x2 title font at chars BIGCHAR..BIGCHAR+31
-;
-; the eight letters of "CHINESE CHECKERS" are hand-drawn 7x7 glyphs
-; (BIGGLY); each pixel is doubled both ways via DBLTAB, giving a 14x14
-; letter in a 2x2 char block: top-left, top-right, bottom-left,
-; bottom-right at BIGCHAR + letter*4.  runs after CHARSETINIT (which
-; blanks chars 64-255); the block sits in the gap between the normal
-; glyph variants (64-105) and the reverse ones (192-233).
-;==========================================================================
-!zone bigfontinit
-BIGFONTINIT:
-        lda #<(CHSET + BIGCHAR*8)
-        sta PTR
-        lda #>(CHSET + BIGCHAR*8)
-        sta PTR+1
-        lda #0
-        sta GG
-.glyph: lda GG              ; STRP -> 8-byte source glyph
-        asl
-        asl
-        asl
-        clc
-        adc #<BIGGLY
-        sta STRP
-        lda #>BIGGLY
-        adc #0
-        sta STRP+1
-        lda #0
-        sta KK
-.row:   ldy KK
-        lda (STRP),y
-        pha
-        lsr
-        lsr
-        lsr
-        lsr
-        tax
-        lda DBLTAB,x
-        sta HIB             ; left half, pixels doubled
-        pla
-        and #$0F
-        tax
-        lda DBLTAB,x
-        sta LOB             ; right half
-        lda KK              ; source row k -> char rows 2k, 2k+1
-        and #3
-        asl
-        sta T1
-        lda KK
-        and #4
-        asl
-        asl                 ; rows 4-6 land in the bottom char pair
-        clc
-        adc T1
-        tay
-        lda HIB
-        sta (PTR),y
-        iny
-        sta (PTR),y
-        tya
-        clc
-        adc #7              ; right-hand char is 8 bytes on
-        tay
-        lda LOB
-        sta (PTR),y
-        iny
-        sta (PTR),y
-        inc KK
-        lda KK
-        cmp #8
-        bcc .row
-        lda PTR             ; next letter: 4 chars = 32 bytes on
-        clc
-        adc #32
-        sta PTR
-        bcc +
-        inc PTR+1
-+       inc GG
-        lda GG
-        cmp #8
-        bcc .glyph
-        rts
++       rts
 
 ;==========================================================================
 ; data
@@ -2968,19 +2886,10 @@ BIGFONTINIT:
 ROWLEN:   !byte 1,2,3,4,13,12,11,10,9,10,11,12,13,4,3,2,1
 ROWSTART: !byte 12,11,10,9,0,1,2,3,4,3,2,1,0,9,10,11,12
 
-; title hexagon: screen col / width of the solid wood span per board row.
-; sloped rows (0-3, 13-16) also get 3 bevel chars just outside each end,
-; so the diagonal edges run at the star's own 3-cells-per-row pitch.
-HEXL:     !byte 18,15,12,9,6,6,6,6,6,6,6,6,6,9,12,15,18
-HEXW:     !byte 3,9,15,21,27,27,27,27,27,27,27,27,27,21,15,9,3
-
 ; player colors: red yellow green cyan purple orange
+; (doubles as the title logo's color cycle - bitmap color ram takes
+; all sixteen colors, so orange keeps its seat there too)
 PCOLORS:  !byte $02,$07,$05,$03,$04,$08
-
-; the logo's color cycle: the peg colors, except orange - the title runs
-; multicolor and color ram 8-15 would turn a text cell to mush, so the
-; sixth slot goes blue
-TPCOLS:   !byte $02,$07,$05,$03,$04,$06
 
 ; corner -> player assignment per player count (rows: 2,3,4,5,6 players)
 ASSIGN:   !byte 0,3,0,0,0,0
@@ -3021,6 +2930,10 @@ RROWHI: !for i, 0, 21 { !byte >(REACH + i*32) }
 SCRLO:  !for i, 0, 24 { !byte <(SCREEN + i*40) }
 SCRHI:  !for i, 0, 24 { !byte >(SCREEN + i*40) }
 
+; title bitmap row addresses (cell row -> 320 bytes each)
+BMLO:   !for i, 0, 24 { !byte <(TBMP + i*320) }
+BMHI:   !for i, 0, 24 { !byte >(TBMP + i*320) }
+
 ; custom charset source glyphs (7px wide, bits 7-1) - see CHARSETINIT
 GLYPHS:
 BALLG:  !byte $38,$7C,$FE,$FE,$FE,$7C,$38   ; peg
@@ -3045,59 +2958,9 @@ BIGGLY: !byte $7C,$FE,$C0,$C0,$C0,$FE,$7C,$00   ; c
         !byte $C6,$CC,$D8,$F0,$D8,$CC,$C6,$00   ; k
         !byte $FC,$C6,$C6,$FC,$D8,$CC,$C6,$00   ; r
 
-; nibble -> byte pixel doubler (%1010 -> %11001100)
+; nibble -> byte pixel doubler (%1010 -> %11001100); doubling a set bit
+; also makes the %11 multicolor pair, so the title text painters use it
 DBLTAB: !for i, 0, 15 { !byte (i&8)*24 + (i&4)*12 + (i&2)*6 + (i&1)*3 }
-
-; title board chars 138-163, all multicolor (bit pairs: 00 background,
-; 01 brown wood, 10 orange, 11 color ram).  five wood shades run the
-; board top-lit like a photograph - solid orange sun up top, blending
-; through brown (with sparse orange grain flecks) down into near-black
-; shade; orange -> brown -> black is a luminance ramp, so the checker
-; blends read smooth.  a drilled hole is punched into each shade (dark
-; pit, orange glint on the far rim).  then the marbles - round, a warm
-; highlight, a contact shadow - and the hexagon bevels: top-left trio,
-; top-right trio (lit fill), bottom-left trio, bottom-right trio (shade
-; fill), each left-to-right, diagonals dropping 3px per scanline.
-TITLEG: !byte $AA,$AA,$AA,$AA,$AA,$AA,$AA,$AA   ; wood: sunlit top (orange)
-        !byte $99,$66,$99,$66,$99,$66,$99,$66   ; wood: orange/brown blend
-        !byte $55,$55,$55,$55,$55,$55,$55,$55   ; wood: satin brown
-        !byte $44,$11,$44,$11,$44,$11,$44,$11   ; wood: brown/black blend
-        !byte $40,$01,$04,$10,$40,$01,$04,$10   ; wood: deep shade
-        !byte $AA,$AA,$82,$82,$82,$AA,$AA,$AA   ; holes in the above
-        !byte $99,$66,$81,$42,$81,$6A,$99,$66
-        !byte $55,$55,$41,$41,$41,$69,$55,$55
-        !byte $44,$11,$40,$01,$40,$29,$44,$11
-        !byte $40,$01,$00,$00,$40,$29,$04,$10
-        !byte $7D,$EF,$EF,$FF,$FF,$FF,$7D,$41   ; marble: body=color ram
-        !byte $69,$BA,$BA,$AA,$AA,$AA,$69,$41   ; orange marble, white glint
-        !byte $BD,$EF,$EF,$FF,$FF,$FF,$BD,$42   ; marble on the sunlit tip
-        !byte $7C,$EF,$EF,$FF,$FF,$FF,$7C,$01   ; marble on the shaded tip
-        !byte $00,$00,$00,$00,$00,$00,$02,$2A   ; top-left bevel (lit)
-        !byte $00,$00,$00,$02,$0A,$AA,$AA,$AA
-        !byte $00,$0A,$2A,$AA,$AA,$AA,$AA,$AA
-        !byte $00,$A0,$A8,$AA,$AA,$AA,$AA,$AA   ; top-right bevel
-        !byte $00,$00,$00,$80,$A0,$AA,$AA,$AA
-        !byte $00,$00,$00,$00,$00,$00,$80,$A8
-        !byte $44,$11,$00,$00,$00,$00,$00,$00   ; bottom-left bevel (shade)
-        !byte $44,$11,$44,$11,$04,$01,$00,$00
-        !byte $44,$11,$44,$11,$44,$11,$04,$01
-        !byte $44,$11,$44,$11,$44,$11,$44,$10   ; bottom-right bevel
-        !byte $44,$11,$44,$11,$40,$00,$00,$00
-        !byte $44,$10,$40,$00,$00,$00,$00,$00
-
-; which wood shade each star row wears: sunlit at the top, shade only
-; brushing the bottom edge, dither blends between
-ROWWCH: !byte CH_SOLID,CH_SOLID
-        !byte CH_SOLID+1,CH_SOLID+1,CH_SOLID+1
-        !byte CH_SOLID+2,CH_SOLID+2,CH_SOLID+2,CH_SOLID+2
-        !byte CH_SOLID+2,CH_SOLID+2,CH_SOLID+2,CH_SOLID+2
-        !byte CH_SOLID+3,CH_SOLID+3,CH_SOLID+3
-        !byte CH_SOLID+4
-
-; marble char per corner: the top tip (0) sits in the sun, the bottom
-; tip (3) in the shade, the rest on plain brown
-BCHTAB: !byte CH_TBALL+2,CH_TBALL,CH_TBALL
-        !byte CH_TBALL+3,CH_TBALL,CH_TBALL
 
 ; hole (r,c) -> screen char col / x phase / char row
 BXCOL:  !for i, 0, 24 { !byte (BOARDX + 7*i) >> 3 }
@@ -3244,3 +3107,22 @@ XCNT:      !byte 0
 T2:        !byte 0
 HOMEC:     !byte 0,0,0,0,0,0
 TARGETC:   !byte 0,0,0,0,0,0
+
+;==========================================================================
+; the title photograph
+;
+; an img2c64mc conversion of the board, cut straight out of the tool's
+; self-displaying prg (body loads at $0801, so file offset = address -
+; $07FF: bitmap at $097B, screen at $28BB, packed color ram at $2CA3)
+; and parked exactly where the vic reads it in bank 1 - nothing moves
+; at runtime except the color ram, which is packed two cells to the
+; byte (low nibble first) and unpacked by TCOLUNPACK.  the padding
+; acme emits up to $5A00 rides along in the prg; the board arrays at
+; $4000-$47FF load as zeroes and INITGAME stamps them anyway.
+;==========================================================================
+* = $5A00
+TCOLPAK: !bin "img2c64mc.prg", 500, 9380
+* = TSCR
+         !bin "img2c64mc.prg", 1000, 8380
+* = TBMP
+         !bin "img2c64mc.prg", 8000, 380
