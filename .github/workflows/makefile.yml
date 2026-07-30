@@ -14,5 +14,8 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
+    - name: Install toolchain (acme assembler + VICE for c1541)
+      run: sudo apt-get update && sudo apt-get install -y acme vice
+
     - name: Run d64
       run: make d64
