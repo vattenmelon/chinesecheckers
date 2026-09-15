@@ -4,7 +4,9 @@ A complete Chinese Checkers game for the Commodore 64, written in 6510
 assembly. 2–6 players — any mix of humans (hotseat) and computer
 opponents — with full rules enforcement.
 
-![Chinese Checkers]
+![Chinese Checkers title screen](docs/screenshots/title.png)
+
+**Project page with screenshots and downloads:** <https://vattenmelon.github.io/chinesecheckers/>
 
 ## Features
 

@@ -1,0 +1,52 @@
+name: GitHub Pages
+
+# Builds the game from source and publishes docs/ plus the fresh
+# chinesecheckers.prg / .d64 as the project site. Requires
+# Settings -> Pages -> Source = "GitHub Actions" (one-time).
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain (acme assembler + VICE for c1541)
+        run: sudo apt-get update && sudo apt-get install -y acme vice
+
+      - name: Build PRG and D64
+        run: make d64
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          cp -r docs/. _site/
+          cp chinesecheckers.prg chinesecheckers.d64 _site/
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

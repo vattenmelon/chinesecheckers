@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chinese Checkers for the Commodore 64</title>
+<meta name="description" content="A complete Chinese Checkers game for the Commodore 64 in 6510 assembly: 2–6 players, computer opponents, SID music, attract mode, shot clock. Free download (PRG / D64).">
+<meta property="og:title" content="Chinese Checkers for the Commodore 64">
+<meta property="og:description" content="2–6 players, computer opponents, a photographic title screen, SID music and full rules enforcement — in ~6 KB of 6510 assembly.">
+<meta property="og:image" content="https://vattenmelon.github.io/chinesecheckers/screenshots/title.png">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="boot" aria-label="Commodore 64 boot screen">
+  <div class="boot-inner">
+    <pre class="boot-text" aria-hidden="true">
+    **** COMMODORE 64 BASIC V2 ****
+
+ 64K RAM SYSTEM  38911 BASIC BYTES FREE
+
+READY.
+LOAD"*",8,1
+
+SEARCHING FOR *
+LOADING
+READY.
+RUN<span class="cursor">&#9608;</span></pre>
+    <div class="hero">
+      <p class="eyebrow">A 6510 assembly game for the Commodore 64</p>
+      <h1>Chinese<br>Checkers</h1>
+      <p class="lead">The classic star-board game, complete: two to six players, any mix of humans and computer opponents, full rules enforcement, SID music and an attract mode — in about six kilobytes of machine code.</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="chinesecheckers.d64" download>Download .D64</a>
+        <a class="btn" href="chinesecheckers.prg" download>Download .PRG</a>
+        <a class="btn btn-ghost" href="https://github.com/vattenmelon/chinesecheckers">Source on GitHub</a>
+      </div>
+      <p class="fineprint">Runs on real hardware and every C64 emulator. <code>LOAD "*",8,1</code> then <code>RUN</code>. MIT licensed.</p>
+    </div>
+  </div>
+</header>
+
+<nav class="topnav" aria-label="Sections">
+  <a href="#screens">Screens</a>
+  <a href="#features">Features</a>
+  <a href="#controls">Controls</a>
+  <a href="#rules">Rules</a>
+  <a href="#run">Run it</a>
+  <a href="#inside">Inside</a>
+</nav>
+
+<main>
+
+<section id="screens" class="section">
+  <h2><span class="tag">01</span> Screens</h2>
+  <p class="section-intro">Every picture below is a straight capture from VICE, scaled with no smoothing — what you see is what the VIC-II draws.</p>
+
+  <figure class="shot shot-hero">
+    <img src="screenshots/title.png" width="384" height="272" alt="Title screen: a photograph of a Chinese Checkers board rendered as a C64 multicolor bitmap, with the big CHINESE CHECKERS logo above it in rainbow colors and the prompt PRESS SPACE OR FIRE below.">
+    <figcaption><strong>Title screen.</strong> A real photograph of the board, converted to a full-screen multicolor bitmap. The logo is drawn straight into the picture in a hand-made double-size font and cycles through all six player colors while a two-voice arrangement of <em>Mo Li Hua</em> (Jasmine Flower) plays on the SID.</figcaption>
+  </figure>
+
+  <div class="shot-grid">
+    <figure class="shot">
+      <img src="screenshots/demo.png" width="384" height="272" alt="Attract mode: a six-player game in progress with pegs of six colors spread across the star and white hint rings around the legal moves of the selected green peg.">
+      <figcaption><strong>Attract mode.</strong> Leave the title alone for ten seconds and the machine deals itself a game — here six players, mid-game, with the chosen peg's legal moves ringed in white.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="screenshots/select.png" width="384" height="272" alt="Three-player game at the start position; the red player has selected a front-row peg and its two legal destinations are ringed in white. Status reads MOVE WHERE?">
+      <figcaption><strong>Legal-move hints.</strong> Pick a peg and every hole it can reach — by a single step or any chain of jumps — lights up. <kbd>F3</kbd> switches the hints off for purist play.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="screenshots/timer.png" width="384" height="272" alt="Two-player game against the computer; the yellow computer pegs have advanced up the middle and the shot clock in the status line reads 02 in red.">
+      <figcaption><strong>Shot clock.</strong> An optional per-move timer of 10, 30 or 60 seconds ticks beside the status peg, turns red for the last five seconds and beeps for the last three. Run out and the turn is forfeit — here the computer's yellow pegs are marching while a dawdling human keeps losing turns.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="screenshots/menu.png" width="384" height="272" alt="Menu screen asking HOW MANY PLAYERS? (2-6) with a summary of the controls.">
+      <figcaption><strong>Menu.</strong> Three questions: how many players, how many of them are human, and whether to play with a move timer. Then straight into the game.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="features" class="section">
+  <h2><span class="tag">02</span> Features</h2>
+  <div class="features">
+    <div class="feature">
+      <h3>2 to 6 players</h3>
+      <p>Standard corner assignments: opposite pairs for two and four, alternating corners for three, all six for six. Hotseat play on one machine.</p>
+    </div>
+    <div class="feature">
+      <h3>Computer opponents</h3>
+      <p>Choose how many seats are human; the rest play themselves. A lone human against five machines, or any mix. The machine's moves play out on screen just like yours: peg lights up, rings appear, a beat, and it lands.</p>
+    </div>
+    <div class="feature">
+      <h3>Full rules, enforced</h3>
+      <p>Step to an adjacent hole, or chain jumps over single pegs of any color, stopping wherever you like. Steps and jumps never mix, nothing is captured, and an illegal move gets a beep and <code>ILLEGAL MOVE!</code>.</p>
+    </div>
+    <div class="feature">
+      <h3>Photographic title</h3>
+      <p>A photo of a real board as a full-screen multicolor bitmap, the logo and credits drawn into the picture at run time, colors cycling and the key prompt blinking.</p>
+    </div>
+    <div class="feature">
+      <h3>SID music</h3>
+      <p>"Mo Li Hua", the traditional Chinese folk song, arranged for two voices: a flute-like triangle-wave melody over a plucked pulse-wave bass ostinato. Plus move blips, an illegal-move buzz and a victory jingle.</p>
+    </div>
+    <div class="feature">
+      <h3>Attract mode</h3>
+      <p>Ten idle seconds on the title and a demo game starts — 2, 3, 4 or 6 players, drawn at random, never the same twice. Any key or stick input drops you into the menu.</p>
+    </div>
+    <div class="feature">
+      <h3>Shot clock</h3>
+      <p>Optional 10 / 30 / 60-second move timer with red digits and rising-pitch warning beeps. Pausing with <kbd>F1</kbd> stops the clock.</p>
+    </div>
+    <div class="feature">
+      <h3>Joystick or keyboard</h3>
+      <p>Either joystick port, <kbd>WASD</kbd> or the cursor keys. Directions auto-repeat and diagonal pushes move along the true hex diagonals of the board.</p>
+    </div>
+    <div class="feature">
+      <h3>Rules on demand</h3>
+      <p><kbd>F1</kbd> pauses on a full rules screen; any key resumes exactly where you were, selection and all.</p>
+    </div>
+  </div>
+</section>
+
+<section id="controls" class="section">
+  <h2><span class="tag">03</span> Controls</h2>
+  <div class="table-wrap">
+  <table class="controls">
+    <thead><tr><th>Input</th><th>Action</th></tr></thead>
+    <tbody>
+      <tr><td>Joystick (either port) / <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / cursor keys</td><td>Move the cursor</td></tr>
+      <tr><td>Fire / <kbd>SPACE</kbd></td><td>Select a peg, confirm a move</td></tr>
+      <tr><td><kbd>Q</kbd></td><td>Cancel the selection</td></tr>
+      <tr><td><kbd>F1</kbd></td><td>Pause and show the rules</td></tr>
+      <tr><td><kbd>F3</kbd></td><td>Toggle legal-move hints</td></tr>
+      <tr><td><kbd>2</kbd>–<kbd>6</kbd></td><td>Number of players (menu)</td></tr>
+      <tr><td><kbd>1</kbd>–<kbd>6</kbd></td><td>How many of them are human (menu) — the rest are computer seats</td></tr>
+      <tr><td><kbd>0</kbd> <kbd>1</kbd> <kbd>3</kbd> <kbd>6</kbd></td><td>Move timer off / 10 s / 30 s / 60 s (menu; <kbd>SPACE</kbd> or <kbd>RETURN</kbd> = off)</td></tr>
+      <tr><td>Any key / fire</td><td>Leave the title screen or the demo; start a new game from the victory screen</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="rules" class="section">
+  <h2><span class="tag">04</span> How to play</h2>
+  <div class="rules">
+    <ol>
+      <li><strong>Goal.</strong> Each player starts with ten pegs in one point of the star. The first to move all ten into the opposite point wins.</li>
+      <li><strong>Step.</strong> On your turn, move one peg to an empty neighboring hole — six neighbors on the hex lattice.</li>
+      <li><strong>Jump.</strong> Or hop over an adjacent peg (yours or anyone's) into the empty hole directly beyond it. You may keep hopping from where you land, in any direction, for as long as you like — and stop at any point.</li>
+      <li><strong>Never both.</strong> A turn is either one step or one chain of jumps. Jumped pegs are not captured; nothing ever leaves the board.</li>
+    </ol>
+    <p class="aside">The game computes every legal destination for the selected peg with a breadth-first flood fill of the jump graph, so it never lets you cheat and never has to guess.</p>
+  </div>
+</section>
+
+<section id="run" class="section">
+  <h2><span class="tag">05</span> Run it</h2>
+  <div class="two-col">
+    <div>
+      <h3>On real hardware</h3>
+      <p>Write <a href="chinesecheckers.d64">chinesecheckers.d64</a> to a floppy, or put it on an SD2IEC / 1541 Ultimate / Pi1541, then:</p>
+      <pre class="c64"><span class="prompt">LOAD "*",8,1</span>
+SEARCHING FOR *
+LOADING
+READY.
+<span class="prompt">RUN</span></pre>
+      <p>Plug a joystick into either port, or just use the keyboard.</p>
+    </div>
+    <div>
+      <h3>In an emulator</h3>
+      <p>Drag <a href="chinesecheckers.prg">chinesecheckers.prg</a> or the D64 onto <a href="https://vice-emu.sourceforge.io/">VICE</a> (<code>x64sc</code>), or autostart it from the command line:</p>
+      <pre class="shell">x64sc chinesecheckers.prg</pre>
+      <p>Any other C64 emulator that loads PRG or D64 files works too.</p>
+    </div>
+  </div>
+
+  <h3>Build from source</h3>
+  <p>A single source file, <code>main.asm</code>, in <a href="https://sourceforge.net/projects/acme-crossass/">ACME</a> syntax (0.97 or later):</p>
+  <pre class="shell">git clone https://github.com/vattenmelon/chinesecheckers.git
+cd chinesecheckers
+make            # acme main.asm -> chinesecheckers.prg
+make d64        # -> chinesecheckers.d64 (needs c1541 from VICE)
+make run        # build and launch in x64sc</pre>
+</section>
+
+<section id="inside" class="section">
+  <h2><span class="tag">06</span> Under the hood</h2>
+  <p class="section-intro">Written the way a professional C64 developer would have written it in the eighties: pure KERNAL I/O, no interrupts stolen, every byte accounted for. The PRG is about 30 KB, of which roughly 6 KB is code — the rest is the title photograph, assembled at its final VIC bank 1 address so nothing has to move after loading.</p>
+  <div class="inside-grid">
+    <div class="inside">
+      <h3>The board</h3>
+      <p>A 17×25 "doubled-width" hex grid inside a <code>$FF</code>-padded 22×32 byte array at <code>$4000</code>. Neighbors are (r, c±2) and (r±1, c±1); jumps are double that. Because every out-of-bounds address lands on a <code>$FF</code> pad cell, there is not a single explicit bounds check in the game.</p>
+    </div>
+    <div class="inside">
+      <h3>Legal moves</h3>
+      <p>A breadth-first search over the jump graph, with the source hole vacated during the search for correct hop physics, then the adjacent steps added on top. A destination is legal iff its byte in the parallel <code>REACH</code> array is 1. Hints are just that array painted white.</p>
+    </div>
+    <div class="inside">
+      <h3>The star</h3>
+      <p>Hole (r, c) sits at pixel (72 + 7c, 12r): a 14×12-pixel lattice, so the star is equilateral (√(7²+12²) ≈ 14). A custom charset at <code>$3800</code> is built at startup with peg and ring glyphs pre-shifted to every pixel phase the lattice needs. Holes straddle up to 2×2 character cells, but no two holes ever share one — so per-cell color RAM just works.</p>
+    </div>
+    <div class="inside">
+      <h3>The title</h3>
+      <p>Multicolor bitmap mode in VIC bank 1 (screen <code>$5C00</code>, bitmap <code>$6000</code>). The logo and text are drawn into the bitmap at showtime as <code>%11</code> bit pairs, so color RAM alone cycles and blinks them — any of the 16 colors, with none of the character-mode multicolor restrictions.</p>
+    </div>
+    <div class="inside">
+      <h3>The music</h3>
+      <p>A per-jiffy two-voice player polled from the title loop. Every melody phrase and the whole bass loop total exactly 224 jiffies, so the voices can never drift apart. The gate drops three jiffies before each note ends, for articulation.</p>
+    </div>
+    <div class="inside">
+      <h3>The opponent</h3>
+      <p>A greedy the size of a handful of instructions: score every reachable hole of every own peg by distance gained toward the deepest open hole in the target corner, take the best, settle ties with an 8-bit LFSR. Aiming at the goal hole rather than the corner tip is what stops the last peg orbiting forever outside a side corner.</p>
+    </div>
+    <div class="inside">
+      <h3>Two joysticks</h3>
+      <p><code>$DC00</code> and <code>$DC01</code> are ANDed together — the lines are active low, so either stick wins. The keyboard column selects are released first (IRQs briefly masked) so the KERNAL scan can never bleed phantom input into either port.</p>
+    </div>
+    <div class="inside">
+      <h3>Tested headless</h3>
+      <p>The whole game was verified without a keyboard: VICE in warp mode with scripted key buffers, cycle limits, exit screenshots and monitor scripts that poke board state at breakpoints. A <code>-DTESTJOY=1</code> build shims the joystick port to zero page so stick input can be scripted too.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <p class="foot-c64">(C) 2026 VATTENMELON &nbsp;&middot;&nbsp; CODE BY CLAUDE</p>
+  <p>Released under the <a href="https://github.com/vattenmelon/chinesecheckers/blob/main/LICENSE">MIT License</a>. Source, issues and pull requests at <a href="https://github.com/vattenmelon/chinesecheckers">github.com/vattenmelon/chinesecheckers</a>.</p>
+</footer>
+
+</body>
+</html>
